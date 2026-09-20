@@ -17,10 +17,14 @@
 // SudokuEulerProject
 //
 
-#include <iostream>
+#include <expected>
+#include <format>
 #include <fstream>
-#include <vector>
+#include <iostream>
+#include <print>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "Grid.h"
 
@@ -28,7 +32,8 @@ using namespace std;
 
 using namespace SudokuAlgorithm;
 
-void ParseRow(const string& row_str, vector<UShort>& row_nums);
+// Parse a row of GRID_WIDTH numbers from a line of input, or an error message explaining why it failed
+expected<vector<UShort>, string> ParseRow(string_view row_str);
 
 int main(int argc, char* argv[]) {
     try {
@@ -36,7 +41,7 @@ int main(int argc, char* argv[]) {
             string row_str;
             vector<UShort> row_nums[GRID_WIDTH];
             ifstream puzzle_stream;
-            
+
             puzzle_stream.open(argv[1]);
             UShort puzzle_count = 0;
             UShort success_count = 0;
@@ -44,62 +49,65 @@ int main(int argc, char* argv[]) {
             while (getline(puzzle_stream, row_str)) {
                 if (row_str.compare(0, 4, "Grid") == 0) {
                     puzzle_count++;
-                    cout << "PUZZLE: " << puzzle_count << endl;
+                    println("PUZZLE: {}", puzzle_count);
                     continue;
                 }
-                
-                ParseRow(row_str, row_nums[line_count]);
-                if (row_nums[line_count].size() != GRID_WIDTH) {
-                    cout << "Invalid input!";
+
+                if (auto parsed = ParseRow(row_str); parsed) {
+                    row_nums[line_count] = move(*parsed);
+                } else {
+                    println("{}", parsed.error());
                     return EXIT_FAILURE;
                 }
                 if (++line_count == GRID_WIDTH) {
                     line_count = 0;
-                    
+
                     Grid grid;
-                    
+
                     for (UShort i = 0; i < GRID_WIDTH; i++) {
                         for (UShort j = 0; j < GRID_WIDTH; j++) {
                             grid.UpdateCell(i, j, row_nums[i][j]);
                         }
-                        
+
                         row_nums[i].clear();
                     }
-                    
+
                     grid.DisplayGrid();
-                    
+
                     if (grid.Solve()) {
-                        cout << endl << "Solution Successful!" << endl;
+                        println("\nSolution Successful!");
                         grid.DisplayGrid();
-                        cout << endl;
+                        println("");
                         success_count++;
                     }
                     else {
-                        cout << endl << "Solution incomplete!" << endl;
+                        println("\nSolution incomplete!");
                         grid.DisplayGrid();
-                        cout << endl;
+                        println("");
                     }
                 }
             }
-            
-            cout << success_count << "/" << puzzle_count << " completed successfully!" << endl;
-            
+
+            println("{}/{} completed successfully!", success_count, puzzle_count);
+
             return EXIT_SUCCESS;
         }
     }
     catch (const runtime_error& e) {
-        cout << e.what() << endl;
+        println("{}", e.what());
         return EXIT_FAILURE;
     }
-    
+
     return EXIT_SUCCESS;
 }
 
-// Parse the row numbers of the grid from the input string
-void ParseRow(const string& row_str, vector<UShort>& row_nums) {
+// Parse a row of GRID_WIDTH numbers from a line of input, or an error message explaining why it failed
+expected<vector<UShort>, string> ParseRow(string_view row_str) {
+    vector<UShort> row_nums;
+
     for (auto c : row_str) {
         if (isdigit(c)) {
-            row_nums.push_back(c - '0');
+            row_nums.push_back(static_cast<UShort>(c - '0'));
         }
         else if (isalpha(c)) {
             if (c == 'x' || c == 'X') {
@@ -107,4 +115,10 @@ void ParseRow(const string& row_str, vector<UShort>& row_nums) {
             }
         }
     }
+
+    if (row_nums.size() != GRID_WIDTH) {
+        return unexpected(format("Invalid input! Expected {} numbers, got {}.", GRID_WIDTH, row_nums.size()));
+    }
+
+    return row_nums;
 }

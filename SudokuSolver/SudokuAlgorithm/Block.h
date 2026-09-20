@@ -22,6 +22,7 @@
 
 #include <array>
 #include <memory>
+#include <stdexcept>
 
 #include "SudokuAlgorithm.h"
 #include "Segment.h"
@@ -52,11 +53,11 @@ namespace SudokuAlgorithm {
         }
         
 		// Prepare the block for the solution
-		virtual void Initialize() override;
+		void Initialize() override;
 		// Solve visible and hidden singles
-		virtual bool SolveSingles() override;
+		[[nodiscard]] bool SolveSingles() override;
 		// Solve intersections or pointing pairs
-		virtual bool SolveIntersections() override;
+		[[nodiscard]] bool SolveIntersections() override;
 
     private:
 		// References to the rows and columns that the block intersects

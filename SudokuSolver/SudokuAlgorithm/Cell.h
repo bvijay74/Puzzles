@@ -31,7 +31,7 @@ namespace SudokuAlgorithm {
         Cell(const Cell&) = delete; // cell cannot be copied
         
 		// Assign number to the cell
-        void operator= (UShort num) {
+        Cell& operator= (UShort num) {
             number_ = num;
 			if (num == 0) {
 				empty_ = true;
@@ -39,21 +39,22 @@ namespace SudokuAlgorithm {
 				empty_ = false;
 				marking_.EraseAll();
 			}
+            return *this;
         }
-        
-        UShort GetRow() const {
+
+        [[nodiscard]] UShort GetRow() const {
             return row_;
         }
-        
-        UShort GetColumn() const {
+
+        [[nodiscard]] UShort GetColumn() const {
             return column_;
         }
-        
-        UShort GetNumber () const {
+
+        [[nodiscard]] UShort GetNumber () const {
             return number_;
         }
-        
-        bool IsEmpty() const {
+
+        [[nodiscard]] bool IsEmpty() const {
             return empty_;
         }
         

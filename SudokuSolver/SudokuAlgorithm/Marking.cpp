@@ -17,20 +17,14 @@
 //  SudokuAlgorithm
 //
 
+#include <bit>
+
 #include "Marking.h"
 
 namespace SudokuAlgorithm {
 	// Count the number of candidates
     UShort Marking::GetCount() const {
-        UShort count = 0;
-        
-        for (UShort n=0; n<NUM_BASE; n++) {
-            if (candidates_.numbers_ & (1 << n)) {
-                count++;
-            }
-        }
-        
-        return count;
+        return static_cast<UShort>(std::popcount(candidates_.numbers_));
     }
     
 	// Erase the candidates based on the given subset
@@ -47,20 +41,10 @@ namespace SudokuAlgorithm {
     
 	// Return the number if only one candidate is present
     UShort Marking::GetResolvedNumber() const {
-		UShort num = 0;
-		UShort count = 0;
-
-        for (UShort n=0; n<NUM_BASE; n++) {
-            if (candidates_.numbers_ & (1 << n)) {
-                num = n+1;
-				count++;
-            }
-			if (count > 1) {
-				num = 0;
-				break;
-			}
+        if (!std::has_single_bit(candidates_.numbers_)) {
+            return 0;
         }
-        
-		return num;
+
+        return static_cast<UShort>(std::countr_zero(candidates_.numbers_) + 1);
     }
 }

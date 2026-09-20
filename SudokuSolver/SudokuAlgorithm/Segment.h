@@ -39,39 +39,39 @@ namespace SudokuAlgorithm {
         
         ~Segment() = default;
         
-        UShort GetIndex() const {
+        [[nodiscard]] UShort GetIndex() const {
             return index_;
         }
-        
-        bool IsFilled() const {
+
+        [[nodiscard]] bool IsFilled() const {
             return filled_;
         }
-        
-        UShort GetEmptyCellCount() const {
+
+        [[nodiscard]] UShort GetEmptyCellCount() const {
             return static_cast<UShort>(unsolved_nums_.size());
         }
-        
+
 		// Refer the cell in a segment
 		std::weak_ptr<Cell>& operator[] (UShort index);
-	
+
 		// Count the candidate's marking in a segment
-        UShort GetCandidateCount(UShort num) const;
+        [[nodiscard]] UShort GetCandidateCount(UShort num) const;
 		// Update the solved number in the segment and its cell markings
         void UpdateSolvedNumber(UShort number);
 		// Find if the number is solved in the given segment
-        bool FindNumber(UShort number) const;
+        [[nodiscard]] bool FindNumber(UShort number) const;
 
 		// Solve visible pairs, triples, quads etc.,
-        bool SolveVisibleSubsets();
+        [[nodiscard]] bool SolveVisibleSubsets();
 		// Solve hidden pairs,triples, quads etc.,
-		bool SolveHiddenSubsets();
+		[[nodiscard]] bool SolveHiddenSubsets();
 
 		// Intialize is called to prepare the segment for the solution
 		virtual void Initialize();
 		// Solve visible and hidden singles
-		virtual bool SolveSingles() = 0;
+		[[nodiscard]] virtual bool SolveSingles() = 0;
 		// Solve intersections or pointing pairs
-		virtual bool SolveIntersections() = 0;
+		[[nodiscard]] virtual bool SolveIntersections() = 0;
 
     protected:
         UShort index_;

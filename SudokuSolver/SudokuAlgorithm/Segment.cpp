@@ -17,6 +17,9 @@
 //  SudokuAlgorithm
 //
 
+#include <algorithm>
+#include <stdexcept>
+
 #include "Segment.h"
 
 using namespace std;
@@ -25,13 +28,13 @@ namespace SudokuAlgorithm {
 	// Intialize is called to prepare the segment for the solution
     void Segment::Initialize() {
         unsolved_nums_.clear();
-        
-		// Add the numbers not present in the cells of the segment 
+
+		// Add the numbers not present in the cells of the segment
 		// to the unsolved numbers list
         for (UShort n=1; n<=NUM_BASE; n++) {
-            if (find_if(begin(cells_), end(cells_),
-                    [n](const weak_ptr<Cell>& cell)
-                        { return n == cell.lock()->GetNumber();}) == end(cells_)) {
+            if (ranges::find_if(cells_,
+                    [n](const weak_ptr<Cell>& w)
+                        { auto cell = w.lock(); return cell && n == cell->GetNumber(); }) == end(cells_)) {
                 unsolved_nums_.push_back(n);
             }
         }
@@ -82,9 +85,9 @@ namespace SudokuAlgorithm {
 
 	// Find if the number is solved in the given segment
 	bool Segment::FindNumber(UShort number) const {
-		return find_if(begin(cells_), end(cells_),
-					[number](const weak_ptr<Cell>& cell)
-						{ return number == cell.lock()->GetNumber(); }) != end(cells_);
+		return ranges::find_if(cells_,
+					[number](const weak_ptr<Cell>& w)
+						{ auto cell = w.lock(); return cell && number == cell->GetNumber(); }) != end(cells_);
 	}
 
 	// Solve visible pairs, triples, quads etc.,
@@ -142,6 +145,12 @@ namespace SudokuAlgorithm {
 			}
 		}
 
+		if (empty_cells.size() < 2) {
+			// A subset needs at least two cells to be meaningful, and the
+			// all-pairs loops below assume there is at least one pair.
+			return false;
+		}
+
 		Marking subset;
 		UShort least_marking = GRID_WIDTH + 1;
 		for (UShort n=1; n<=NUM_BASE; n++) {
@@ -167,10 +176,10 @@ namespace SudokuAlgorithm {
 		}
 
 		// Elimnate the candidates which are already locked pairs, triples etc.,
-		for (auto i=0; i<empty_cells.size()-1; i++) {
+		for (size_t i=0; i<empty_cells.size()-1; i++) {
 			Marking m1 = empty_cells[i].lock()->GetMarking();
 			UShort count = 1;
-			for (auto j=i+1; j<empty_cells.size(); j++) {
+			for (size_t j=i+1; j<empty_cells.size(); j++) {
 				Marking m2 = empty_cells[j].lock()->GetMarking();
 				if (m1 == m2) {
 					count++;
@@ -185,13 +194,13 @@ namespace SudokuAlgorithm {
 			if (subset.GetCount() > least_marking) {
 				// The least occuring candidates could be distributed across cells and may not form hidden subset
 				// Find out if a set of candidates appear in multiple cells
-				for (auto i=0; i<empty_cells.size()-1; i++) {
+				for (size_t i=0; i<empty_cells.size()-1; i++) {
 					Marking s1 = subset.MatchSubset(empty_cells[i].lock()->GetMarking());
 					if (s1.GetCount() < 2) {
 						continue;
 					}
 					UShort count = 1;
-					for (auto j=i+1; j<empty_cells.size(); j++) {
+					for (size_t j=i+1; j<empty_cells.size(); j++) {
 						Marking s2 = subset.MatchSubset(empty_cells[j].lock()->GetMarking());
 						if (s1 == s2) {
 							count++;

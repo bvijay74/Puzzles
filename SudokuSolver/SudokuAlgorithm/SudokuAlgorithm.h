@@ -20,7 +20,7 @@
 #ifndef SudokuAlgorithm_h
 #define SudokuAlgorithm_h
 
-typedef unsigned short UShort;
+using UShort = unsigned short;
 
 constexpr UShort NUM_BASE = 9;
 constexpr UShort GRID_WIDTH = 9;

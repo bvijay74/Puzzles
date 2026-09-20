@@ -27,28 +27,23 @@ namespace SudokuAlgorithm {
     public:
         Marking() : candidates_{0} {
         }
-        
-		Marking(UShort n) {
+
+		explicit Marking(UShort n) {
 			candidates_.numbers_ = n;
 		}
 
-		Marking(const Marking& m) {
-			candidates_.numbers_ = m.candidates_.numbers_;
-		}
-        
+		Marking(const Marking& m) = default;
+
         ~Marking() = default;
-        
-        void operator= (const Marking& m) {
+
+        Marking& operator= (const Marking& m) {
             candidates_.numbers_ = m.candidates_.numbers_;
+            return *this;
         }
 
-        bool operator== (const Marking& m) const {
+        [[nodiscard]] bool operator== (const Marking& m) const {
             return candidates_.numbers_ == m.candidates_.numbers_;
         }
-        
-		bool operator!= (const Marking& m) const {
-			return candidates_.numbers_ != m.candidates_.numbers_;
-		}
 
         void Mark(UShort num) {
             candidates_.numbers_ |= (1 << (num-1));
@@ -66,28 +61,28 @@ namespace SudokuAlgorithm {
             candidates_.numbers_ = 0;
         }
         
-        bool IsMarked(UShort num) const {
+        [[nodiscard]] bool IsMarked(UShort num) const {
             return (candidates_.numbers_ & (1 << (num-1))) != 0;
         }
-        
-		bool IsEmpty() const {
+
+		[[nodiscard]] bool IsEmpty() const {
 			return candidates_.numbers_ == 0;
 		}
 
-        Marking MatchSubset(const Marking& subset) const {
+        [[nodiscard]] Marking MatchSubset(const Marking& subset) const {
             return Marking(subset.candidates_.numbers_ & candidates_.numbers_);
         }
-        
+
 		void Intersect(const Marking& m) {
 			candidates_.numbers_ &= m.candidates_.numbers_;
 		}
 
 		// Count the number of candidates
-        UShort GetCount() const;
+        [[nodiscard]] UShort GetCount() const;
 		// Erase the candidates based on the given subset
         bool Erase(const Marking& subset);
 		// Return the number if only one candidate is present
-        UShort GetResolvedNumber() const;
+        [[nodiscard]] UShort GetResolvedNumber() const;
         
     private:
         union Candidates {

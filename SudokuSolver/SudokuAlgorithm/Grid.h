@@ -22,6 +22,7 @@
 
 #include <array>
 #include <memory>
+#include <stdexcept>
 
 #include "SudokuAlgorithm.h"
 #include "Cell.h"
@@ -39,7 +40,7 @@ namespace SudokuAlgorithm {
         ~Grid() = default;
         
 		// Get the number in the given cell addressed by its row and column
-		UShort GetCellNumber(UShort row, UShort column) const {
+		[[nodiscard]] UShort GetCellNumber(UShort row, UShort column) const {
 			if (row >= GRID_WIDTH || column >= GRID_WIDTH) {
 				throw std::out_of_range("Grid:: GetCellNumber");
 			}
@@ -49,14 +50,14 @@ namespace SudokuAlgorithm {
 
         // Set the number to the cell at the given row, column
         void UpdateCell(UShort row, UShort column, UShort num);
-        
+
         // Display the numbers in the grid
         void DisplayGrid() const;
-        
+
         // Solve the puzzle
-        bool Solve();
+        [[nodiscard]] bool Solve();
 		// Solve the candidates by identifying X Wing pattern in the grid
-		bool SolveXWing();
+		[[nodiscard]] bool SolveXWing();
 
     private:
         // Allocate the arrays and initialize the cross references

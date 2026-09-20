@@ -17,7 +17,10 @@
 //  SudokuAlgorithm
 //
 
-#include <iostream>
+#include <algorithm>
+#include <optional>
+#include <print>
+#include <ranges>
 
 #include "Grid.h"
 
@@ -26,7 +29,7 @@ using namespace std;
 namespace SudokuAlgorithm {
     // Allocate the arrays and initialize the cross references
     void Grid::Initialize() {
-        for (auto i=0; i<NUM_GRID_CELLS ;i++) {
+        for (auto i : views::iota(0, static_cast<int>(NUM_GRID_CELLS))) {
             cells_[i] = make_shared<Cell>();
         }
         
@@ -90,29 +93,25 @@ namespace SudokuAlgorithm {
     // Display the numbers in the grid
     void Grid::DisplayGrid() const {
         auto row_separator = " ----- ----- ----- \n";
-        
+
         for (auto cell : cells_) {
             if (cell->GetColumn() == 0 &&
                 cell->GetRow() % 3 == 0) {
-                    cout << row_separator;
+                    print("{}", row_separator);
             }
-            
-            if (cell->GetColumn() % 3 == 0) {
-                cout << "|";
-            } else {
-                cout << " ";
-            }
-            
+
+            print("{}", cell->GetColumn() % 3 == 0 ? "|" : " ");
+
             if (cell->IsEmpty()) {
-                cout << "X";
+                print("X");
             } else {
-                cout << cell->GetNumber();
+                print("{}", cell->GetNumber());
             }
-            
+
             if (cell->GetColumn() == 8) {
-                cout << "|" << endl;
+                println("|");
                 if (cell->GetRow() == 8) {
-                    cout << row_separator;
+                    print("{}", row_separator);
                 }
             }
         }
@@ -121,19 +120,7 @@ namespace SudokuAlgorithm {
     // Solve the puzzle
     bool Grid::Solve() {
         vector<shared_ptr<Segment>> unfilled_segs;
-        
-        auto erase_filled_segments = [] (vector<shared_ptr<Segment>>& unfilled_segs) {
-			auto itr = unfilled_segs.begin();
-            while (itr != unfilled_segs.end()) {
-                auto seg = *itr;
-                if (seg->IsFilled()) {
-                    itr = unfilled_segs.erase(itr);
-                } else {
-                    itr++;
-                }
-            }
-        };
-        
+
 		// Intialize the row, column, block cross references
         for (UShort n=0; n<GRID_WIDTH; n++) {
             rows_[n]->Initialize();
@@ -160,12 +147,8 @@ namespace SudokuAlgorithm {
             }
         }
         
-		while (unfilled_segs.size() > 0) {
-			sort(begin(unfilled_segs), end(unfilled_segs),
-				[](shared_ptr<Segment> sega, shared_ptr<Segment> segb)
-			{
-				return sega->GetEmptyCellCount() < segb->GetEmptyCellCount();
-			});
+		while (!unfilled_segs.empty()) {
+			ranges::sort(unfilled_segs, {}, &Segment::GetEmptyCellCount);
 
 			auto solved = false;
 			// Solve visible and hidden singles first
@@ -176,7 +159,7 @@ namespace SudokuAlgorithm {
 			}
 
 			if (solved) {
-				erase_filled_segments(unfilled_segs);
+				erase_if(unfilled_segs, [](const auto& seg){ return seg->IsFilled(); });
 			}
 
 			// Solve intersections, visible subsets and hidden subsets
@@ -210,7 +193,7 @@ namespace SudokuAlgorithm {
 			}
         }
         
-        return unfilled_segs.size() == 0;
+        return unfilled_segs.empty();
     }
 
 	// Solve the candidates by identifying X Wing pattern in the grid
@@ -218,43 +201,40 @@ namespace SudokuAlgorithm {
 		auto solved = false;
 
 		for (UShort n=1; n<=NUM_BASE; n++) {
-			int x1, x2, y1, y2;
+			optional<UShort> x1, x2, y1, y2;
 
 			// Find if the candidate is present in a X Wing pattern,
 			// and the rows forming the pattern does not have the candidate
 			// apart from the cells forming the pattern
-			x1 = x2 = y1 = y2 = -1;
-			for (UShort row = 0; row<GRID_WIDTH; row++) {
-				if (!rows_[row]->IsFilled() && rows_[row]->GetCandidateCount(n) == 2) {
-					y1 = row;
-					break;
-				}
-			}
-			if (y1 < 0) {
+			if (auto it = ranges::find_if(rows_, [n](const auto& row) {
+					return !row->IsFilled() && row->GetCandidateCount(n) == 2;
+				}); it != end(rows_)) {
+				y1 = (*it)->GetIndex();
+			} else {
 				continue;
 			}
 
 			for (UShort column=0; column<GRID_WIDTH; column++) {
-				auto cell = (*rows_[y1])[column].lock();
+				auto cell = (*rows_[*y1])[column].lock();
 				if (cell->IsEmpty() && cell->GetMarking().IsMarked(n)) {
-					if (x1 < 0) {
+					if (!x1) {
 						x1 = column;
 					} else {
 						x2 = column;
 						break;
-					}	
+					}
 				}
 			}
 
-			if (x1 >= 0 && x2 >= 0) {
+			if (x1 && x2) {
 				for (UShort row=0; row<GRID_WIDTH; row++) {
-					if (row == y1) {
+					if (row == *y1) {
 						continue;
 					}
 
 					if (!rows_[row]->IsFilled() && rows_[row]->GetCandidateCount(n) == 2) {
-						auto cell_y2x1 = (*rows_[row])[x1].lock();
-						auto cell_y2x2 = (*rows_[row])[x2].lock();
+						auto cell_y2x1 = (*rows_[row])[*x1].lock();
+						auto cell_y2x2 = (*rows_[row])[*x2].lock();
 
 						if ((cell_y2x1->IsEmpty() && cell_y2x2->IsEmpty()) &&
 							(cell_y2x1->GetMarking().IsMarked(n) && cell_y2x2->GetMarking().IsMarked(n))) {
@@ -265,14 +245,14 @@ namespace SudokuAlgorithm {
 				}
 			}
 
-			if (y2 > 0) {
+			if (y2) {
 				// Erase the outlying candidates in the rows which intersect the X Wing
 				for (UShort row=0; row<GRID_WIDTH; row++) {
-					if (row == y1 || row == y2) {
+					if (row == *y1 || row == *y2) {
 						continue;
 					}
-					auto cell_x1 = (*rows_[row])[x1].lock();
-					auto cell_x2 = (*rows_[row])[x2].lock();
+					auto cell_x1 = (*rows_[row])[*x1].lock();
+					auto cell_x2 = (*rows_[row])[*x2].lock();
 					if ((cell_x1->IsEmpty() && cell_x2->IsEmpty()) &&
 						(cell_x1->GetMarking().IsMarked(n) && cell_x2->GetMarking().IsMarked(n))) {
 						cell_x1->GetMarking().Erase(n);
@@ -284,11 +264,11 @@ namespace SudokuAlgorithm {
 				if (!solved) {
 					// Erase the outlying candidates in the columns which intersect the X Wing
 					for (UShort column=0; column<GRID_WIDTH; column++) {
-						if (column == x1 || column == x2) {
+						if (column == *x1 || column == *x2) {
 							continue;
 						}
-						auto cell_y1 = (*columns_[column])[y1].lock();
-						auto cell_y2 = (*columns_[column])[y2].lock();
+						auto cell_y1 = (*columns_[column])[*y1].lock();
+						auto cell_y2 = (*columns_[column])[*y2].lock();
 						if ((cell_y1->IsEmpty() && cell_y2->IsEmpty()) &&
 							(cell_y1->GetMarking().IsMarked(n) && cell_y2->GetMarking().IsMarked(n))) {
 							cell_y1->GetMarking().Erase(n);

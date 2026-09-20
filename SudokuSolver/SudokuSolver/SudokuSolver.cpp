@@ -17,10 +17,13 @@
 //  SudokuSolver
 //
 
+#include <expected>
+#include <format>
 #include <iostream>
-#include <fstream>
-#include <vector>
+#include <print>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "Grid.h"
 
@@ -28,70 +31,80 @@ using namespace std;
 
 using namespace SudokuAlgorithm;
 
-void ParseRow(const string& row_str, vector<UShort>& row_nums);
+// Parse a row of GRID_WIDTH numbers from a line of input, or an error message explaining why it failed
+expected<vector<UShort>, string> ParseRow(string_view row_str);
 
-int main(int argc, char* argv[]) {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
     string row_str;
     vector<UShort> row_nums[GRID_WIDTH];
-	
-    cout << "Enter the numbers row-wise." << endl;
-    cout << "Enter X for blank cells." << endl;
-    cout << "For example:" << endl;
-    cout << "X 3 1 6 X 7 X X X" << endl;
-    cout << "6 X X 8 X X 2 5 7" << endl;
-    cout << "8 X X X 9 X 6 X 3" << endl;
-    cout << "4 X X X X X 8 3 2" << endl;
-    cout << "X 1 X X 6 9 X X X" << endl;
-    cout << "7 X 3 2 4 X X X 6" << endl;
-    cout << "9 X 2 4 X 1 X 7 8" << endl;
-    cout << "X 8 5 X X X X X 9" << endl;
-    cout << "3 X 4 X X X X 6 1" << endl << endl;
-    
+
+    println("Enter the numbers row-wise.");
+    println("Enter X for blank cells.");
+    println("For example:");
+    println("X 3 1 6 X 7 X X X");
+    println("6 X X 8 X X 2 5 7");
+    println("8 X X X 9 X 6 X 3");
+    println("4 X X X X X 8 3 2");
+    println("X 1 X X 6 9 X X X");
+    println("7 X 3 2 4 X X X 6");
+    println("9 X 2 4 X 1 X 7 8");
+    println("X 8 5 X X X X X 9");
+    println("3 X 4 X X X X 6 1\n");
+
     for (UShort i=0; i<GRID_WIDTH; i++) {
 		getline(cin, row_str);
-        ParseRow(row_str, row_nums[i]);
-        if (row_nums[i].size() != GRID_WIDTH) {
-            cout << "Invalid input!";
+        if (auto parsed = ParseRow(row_str); parsed) {
+            row_nums[i] = move(*parsed);
+        } else {
+            println("{}", parsed.error());
             return EXIT_FAILURE;
         }
     }
-    
+
     try {
         Grid grid;
-        
+
         for (UShort i=0; i<GRID_WIDTH; i++) {
             for (UShort j=0; j<GRID_WIDTH; j++) {
                 grid.UpdateCell(i, j, row_nums[i][j]);
             }
         }
-        
+
         if (grid.Solve()) {
-            cout << endl << "Solution Successful!" << endl;
+            println("\nSolution Successful!");
             grid.DisplayGrid();
         } else {
-            cout << endl << "Solution incomplete!" << endl;
+            println("\nSolution incomplete!");
             grid.DisplayGrid();
             return EXIT_FAILURE;
         }
     }
     catch (const runtime_error& e) {
-        cout << e.what() << endl;
+        println("{}", e.what());
         return EXIT_FAILURE;
     }
-    
+
     return EXIT_SUCCESS;
 }
 
-// Parse the row numbers of the grid from the input string
-void ParseRow(const string& rowStr, vector<UShort>& rowNums) {
-	for (auto c : rowStr) {
+// Parse a row of GRID_WIDTH numbers from a line of input, or an error message explaining why it failed
+expected<vector<UShort>, string> ParseRow(string_view row_str) {
+	vector<UShort> row_nums;
+
+	for (auto c : row_str) {
 		if (isdigit(c)) {
-			rowNums.push_back(c - '0');
+			row_nums.push_back(static_cast<UShort>(c - '0'));
 		}
 		else if (isalpha(c)) {
 			if (c == 'x' || c == 'X') {
-				rowNums.push_back(0);
+				row_nums.push_back(0);
 			}
 		}
 	}
+
+	if (row_nums.size() != GRID_WIDTH) {
+		return unexpected(format("Invalid input! Expected {} numbers, got {}.", GRID_WIDTH, row_nums.size()));
+	}
+
+	return row_nums;
 }

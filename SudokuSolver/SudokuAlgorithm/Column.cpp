@@ -17,6 +17,9 @@
 //  SudokuAlgorithm
 //
 
+#include <optional>
+#include <ranges>
+
 #include "Column.h"
 
 using namespace std;
@@ -28,8 +31,9 @@ namespace SudokuAlgorithm {
 
 		// Mark the candidates based on the numbers present in the intersecting rows and blocks
 		for (auto n : unsolved_nums_) {
-			for (auto row=0; row<cells_.size(); row++) {
-				auto cell = cells_[row].lock();
+			for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+				auto row = static_cast<UShort>(idx);
+				auto cell = cell_ref.lock();
 				if (cell->IsEmpty()) {
 					if (!row_refs_[row].lock()->FindNumber(n) &&
 						!block_refs_[row/block_refs_.size()].lock()->FindNumber(n)) {
@@ -44,8 +48,9 @@ namespace SudokuAlgorithm {
 	bool Column::SolveSingles() {
 		bool solved = false;
 
-		for (auto row=0; row<cells_.size(); row++) {
-			auto cell = cells_[row].lock();
+		for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+			auto row = static_cast<UShort>(idx);
+			auto cell = cell_ref.lock();
 			Marking& marking = cell->GetMarking();
 			UShort n;
 
@@ -69,8 +74,9 @@ namespace SudokuAlgorithm {
 			UShort mark_count = 0;
 
 			// Count the candidate's occurances in the column
-			for (auto row = 0; row < cells_.size(); row++) {
-				auto cell = cells_[row].lock();
+			for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+				auto row = static_cast<UShort>(idx);
+				auto cell = cell_ref.lock();
 				if (cell->IsEmpty()) {
 					if (cell->GetMarking().IsMarked(n)) {
 						mark_row = row;
@@ -96,7 +102,7 @@ namespace SudokuAlgorithm {
 
 		return solved;
 	}
-    
+
 	// Solve intersections or pointing pairs
     bool Column::SolveIntersections() {
 		bool solved = false;
@@ -104,9 +110,10 @@ namespace SudokuAlgorithm {
 		for (auto n : unsolved_nums_) {
 			if (GetCandidateCount(n) > 2) {
 				UShort num_count = 0;
-				auto aligned_block = -1;
-				for (auto row = 0; row < cells_.size(); row++) {
-					auto cell = cells_[row].lock();
+				optional<UShort> aligned_block;
+				for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+					auto row = static_cast<UShort>(idx);
+					auto cell = cell_ref.lock();
 					if (cell->IsEmpty() && cell->GetMarking().IsMarked(n)) {
 						num_count++;
 					}
@@ -121,11 +128,12 @@ namespace SudokuAlgorithm {
 					}
 				}
 
-				if (aligned_block >= 0) {
+				if (aligned_block) {
 					// Erase the candidate occurances in the column which are not aligned in a block
-					for (auto row = 0; row<cells_.size(); row++) {
-						if (row / BLOCK_WIDTH != aligned_block) {
-							auto cell = cells_[row].lock();
+					for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+						auto row = static_cast<UShort>(idx);
+						if (row / BLOCK_WIDTH != *aligned_block) {
+							auto cell = cell_ref.lock();
 							Marking& marking = cell->GetMarking();
 							if (cell->IsEmpty() && marking.IsMarked(n)) {
 								marking.Erase(n);
