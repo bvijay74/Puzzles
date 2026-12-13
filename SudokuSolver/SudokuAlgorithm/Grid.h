@@ -1,16 +1,10 @@
-// Copyright 2018 Vijayakumar Balakrishnan
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2018-2026 Vijayakumar Balakrishnan
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http ://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License version 3 as published by the Free
+// Software Foundation. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
+// file or <https://www.gnu.org/licenses/>.
 
 //
 //  Grid.h
@@ -21,8 +15,10 @@
 #define Grid_h
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 #include "SudokuAlgorithm.h"
 #include "Cell.h"
@@ -33,9 +29,17 @@
 namespace SudokuAlgorithm {
     class Grid final {
     public:
-        Grid() : cells_{} {
+        explicit Grid(SolveCallback callback = {}) : cells_{}, callback_(std::move(callback)) {
             Initialize();
         }
+
+        // Create a grid loaded with the given board
+        explicit Grid(const Board& board, SolveCallback callback = {}) : Grid(std::move(callback)) {
+            Load(board);
+        }
+
+        Grid(const Grid&) = delete; // cells are cross referenced, so a grid cannot be copied
+        Grid& operator=(const Grid&) = delete;
         
         ~Grid() = default;
         
@@ -51,6 +55,15 @@ namespace SudokuAlgorithm {
         // Set the number to the cell at the given row, column
         void UpdateCell(UShort row, UShort column, UShort num);
 
+        // Set all the cells from a board (0 = empty)
+        void Load(const Board& board);
+
+        // Snapshot of the numbers currently in the grid (0 = empty)
+        [[nodiscard]] Board GetBoard() const;
+
+        // Text rendering of the grid, as printed by DisplayGrid
+        [[nodiscard]] std::string ToString() const;
+
         // Display the numbers in the grid
         void DisplayGrid() const;
 
@@ -62,11 +75,19 @@ namespace SudokuAlgorithm {
     private:
         // Allocate the arrays and initialize the cross references
         void Initialize();
-        
+
+        // Report a solved segment to the callback, if any
+        void Notify(const Segment& segment) const {
+            if (callback_) {
+                callback_(segment);
+            }
+        }
+
         std::array<std::shared_ptr<Cell>, NUM_GRID_CELLS> cells_;
         std::array<std::shared_ptr<Row>, GRID_WIDTH> rows_;
         std::array<std::shared_ptr<Column>, GRID_WIDTH> columns_;
         std::array<std::shared_ptr<Block>, GRID_WIDTH> blocks_;
+        SolveCallback callback_;
     };
 }
 

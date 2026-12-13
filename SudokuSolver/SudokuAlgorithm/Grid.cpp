@@ -1,16 +1,10 @@
-// Copyright 2018 Vijayakumar Balakrishnan
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2018-2026 Vijayakumar Balakrishnan
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http ://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License version 3 as published by the Free
+// Software Foundation. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
+// file or <https://www.gnu.org/licenses/>.
 
 //
 //  Grid.cpp
@@ -30,7 +24,7 @@ namespace SudokuAlgorithm {
     // Allocate the arrays and initialize the cross references
     void Grid::Initialize() {
         for (auto i : views::iota(0, static_cast<int>(NUM_GRID_CELLS))) {
-            cells_[i] = make_shared<Cell>();
+            cells_[i] = make_shared<Cell>(static_cast<UShort>(i / GRID_WIDTH), static_cast<UShort>(i % GRID_WIDTH));
         }
         
         for (UShort n=0; n<GRID_WIDTH ;n++) {
@@ -85,36 +79,57 @@ namespace SudokuAlgorithm {
         if (row >= GRID_WIDTH || column >= GRID_WIDTH) {
             throw std::out_of_range("Grid::UpdateCell");
         }
+        if (num > NUM_BASE) {
+            throw std::invalid_argument("Grid::UpdateCell");
+        }
         
         Cell& cell = *cells_[row*GRID_WIDTH+column];
         cell = num;
     }
     
-    // Display the numbers in the grid
-    void Grid::DisplayGrid() const {
-        auto row_separator = " ----- ----- ----- \n";
+    // Set all the cells from a board (0 = empty)
+    void Grid::Load(const Board& board) {
+        for (UShort i=0; i<NUM_GRID_CELLS; i++) {
+            UpdateCell(i/GRID_WIDTH, i%GRID_WIDTH, board[i]);
+        }
+    }
 
-        for (auto cell : cells_) {
-            if (cell->GetColumn() == 0 &&
-                cell->GetRow() % 3 == 0) {
-                    print("{}", row_separator);
+    // Snapshot of the numbers currently in the grid (0 = empty)
+    Board Grid::GetBoard() const {
+        Board board{};
+        for (UShort i=0; i<NUM_GRID_CELLS; i++) {
+            board[i] = cells_[i]->IsEmpty() ? 0 : cells_[i]->GetNumber();
+        }
+        return board;
+    }
+
+    // Text rendering of the grid
+    string Grid::ToString() const {
+        constexpr auto row_separator = " ----- ----- ----- \n";
+        string text;
+
+        for (const auto& cell : cells_) {
+            if (cell->GetColumn() == 0 && cell->GetRow() % BLOCK_WIDTH == 0) {
+                text += row_separator;
             }
 
-            print("{}", cell->GetColumn() % 3 == 0 ? "|" : " ");
+            text += cell->GetColumn() % BLOCK_WIDTH == 0 ? '|' : ' ';
+            text += cell->IsEmpty() ? 'X' : static_cast<char>('0' + cell->GetNumber());
 
-            if (cell->IsEmpty()) {
-                print("X");
-            } else {
-                print("{}", cell->GetNumber());
-            }
-
-            if (cell->GetColumn() == 8) {
-                println("|");
-                if (cell->GetRow() == 8) {
-                    print("{}", row_separator);
+            if (cell->GetColumn() == GRID_WIDTH - 1) {
+                text += "|\n";
+                if (cell->GetRow() == GRID_WIDTH - 1) {
+                    text += row_separator;
                 }
             }
         }
+
+        return text;
+    }
+
+    // Display the numbers in the grid
+    void Grid::DisplayGrid() const {
+        print("{}", ToString());
     }
     
     // Solve the puzzle
@@ -155,6 +170,7 @@ namespace SudokuAlgorithm {
 			for (auto seg : unfilled_segs) {
 				if (seg->SolveSingles()) {
 					solved = true;
+					Notify(*seg);
 				}
 			}
 
@@ -166,18 +182,21 @@ namespace SudokuAlgorithm {
 			for (auto seg : unfilled_segs) {
 				if (seg->SolveIntersections()) {
 					solved = true;
+					Notify(*seg);
 				}
 			}
 
 			for (auto seg : unfilled_segs) {
 				if (seg->SolveVisibleSubsets()) {
 					solved = true;
+					Notify(*seg);
 				}
 			}
-		
+
 			for (auto seg : unfilled_segs) {
 				if (seg->SolveHiddenSubsets()) {
 					solved = true;
+					Notify(*seg);
 				}
 			}
 
@@ -258,6 +277,7 @@ namespace SudokuAlgorithm {
 						cell_x1->GetMarking().Erase(n);
 						cell_x2->GetMarking().Erase(n);
 						solved = true;
+						Notify(*rows_[row]);
 					}
 				}
 
@@ -274,6 +294,7 @@ namespace SudokuAlgorithm {
 							cell_y1->GetMarking().Erase(n);
 							cell_y2->GetMarking().Erase(n);
 							solved = true;
+							Notify(*columns_[column]);
 						}
 					}
 				}

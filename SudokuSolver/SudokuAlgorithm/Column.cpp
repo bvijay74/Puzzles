@@ -1,16 +1,10 @@
-// Copyright 2018 Vijayakumar Balakrishnan
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2018-2026 Vijayakumar Balakrishnan
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http ://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License version 3 as published by the Free
+// Software Foundation. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
+// file or <https://www.gnu.org/licenses/>.
 
 //
 //  Column.cpp
@@ -31,7 +25,7 @@ namespace SudokuAlgorithm {
 
 		// Mark the candidates based on the numbers present in the intersecting rows and blocks
 		for (auto n : unsolved_nums_) {
-			for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+			for (auto [idx, cell_ref] : views::zip(views::iota(0uz), cells_)) {
 				auto row = static_cast<UShort>(idx);
 				auto cell = cell_ref.lock();
 				if (cell->IsEmpty()) {
@@ -48,7 +42,7 @@ namespace SudokuAlgorithm {
 	bool Column::SolveSingles() {
 		bool solved = false;
 
-		for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+		for (auto [idx, cell_ref] : views::zip(views::iota(0uz), cells_)) {
 			auto row = static_cast<UShort>(idx);
 			auto cell = cell_ref.lock();
 			Marking& marking = cell->GetMarking();
@@ -74,7 +68,7 @@ namespace SudokuAlgorithm {
 			UShort mark_count = 0;
 
 			// Count the candidate's occurances in the column
-			for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+			for (auto [idx, cell_ref] : views::zip(views::iota(0uz), cells_)) {
 				auto row = static_cast<UShort>(idx);
 				auto cell = cell_ref.lock();
 				if (cell->IsEmpty()) {
@@ -111,7 +105,7 @@ namespace SudokuAlgorithm {
 			if (GetCandidateCount(n) > 2) {
 				UShort num_count = 0;
 				optional<UShort> aligned_block;
-				for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+				for (auto [idx, cell_ref] : views::zip(views::iota(0uz), cells_)) {
 					auto row = static_cast<UShort>(idx);
 					auto cell = cell_ref.lock();
 					if (cell->IsEmpty() && cell->GetMarking().IsMarked(n)) {
@@ -130,7 +124,7 @@ namespace SudokuAlgorithm {
 
 				if (aligned_block) {
 					// Erase the candidate occurances in the column which are not aligned in a block
-					for (auto [idx, cell_ref] : views::enumerate(cells_)) {
+					for (auto [idx, cell_ref] : views::zip(views::iota(0uz), cells_)) {
 						auto row = static_cast<UShort>(idx);
 						if (row / BLOCK_WIDTH != *aligned_block) {
 							auto cell = cell_ref.lock();

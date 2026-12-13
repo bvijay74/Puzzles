@@ -1,16 +1,10 @@
-// Copyright 2018 Vijayakumar Balakrishnan
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2018-2026 Vijayakumar Balakrishnan
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http ://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License version 3 as published by the Free
+// Software Foundation. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
+// file or <https://www.gnu.org/licenses/>.
 
 //
 //  SudokuAlgorithm.h
@@ -20,11 +14,27 @@
 #ifndef SudokuAlgorithm_h
 #define SudokuAlgorithm_h
 
+#include <array>
+#include <functional>
+
 using UShort = unsigned short;
 
 constexpr UShort NUM_BASE = 9;
 constexpr UShort GRID_WIDTH = 9;
 constexpr UShort BLOCK_WIDTH = 3;
 constexpr UShort NUM_GRID_CELLS = (GRID_WIDTH*GRID_WIDTH);
+
+namespace SudokuAlgorithm {
+    // Plain value representation of a puzzle: cells in row-major order,
+    // 0 for an empty cell and 1..9 for a filled one.
+    using Board = std::array<UShort, NUM_GRID_CELLS>;
+
+    class Segment;
+
+    // Optional callback for Grid: Grid::Solve and Grid::SolveXWing call it with
+    // each segment (row, column or block) in which a solving step succeeded,
+    // i.e. numbers were filled in or candidates were eliminated.
+    using SolveCallback = std::function<void(const Segment&)>;
+}
 
 #endif /* SudokuAlgorithm_h */

@@ -1,0 +1,55 @@
+{
+    // "lldb" configurations need the CodeLLDB extension (vadimcn.vscode-lldb).
+    // "cppdbg" configurations need the C/C++ extension (ms-vscode.cpptools).
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "SudokuSolver (CodeLLDB)",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/debug/SudokuSolver",
+            "cwd": "${workspaceFolder}",
+            "terminal": "integrated",
+            "preLaunchTask": "make: debug"
+        },
+        {
+            "name": "SudokuEulerProject (CodeLLDB)",
+            "type": "lldb",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/debug/SudokuEulerProject",
+            "args": ["${input:puzzleFile}"],
+            "cwd": "${workspaceFolder}",
+            "terminal": "integrated",
+            "preLaunchTask": "make: debug"
+        },
+        {
+            "name": "SudokuSolver (C/C++ lldb)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/debug/SudokuSolver",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "lldb",
+            "externalConsole": true,
+            "preLaunchTask": "make: debug"
+        },
+        {
+            "name": "SudokuEulerProject (C/C++ lldb)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/debug/SudokuEulerProject",
+            "args": ["${input:puzzleFile}"],
+            "cwd": "${workspaceFolder}",
+            "MIMode": "lldb",
+            "externalConsole": false,
+            "preLaunchTask": "make: debug"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "puzzleFile",
+            "type": "promptString",
+            "description": "Project Euler #96 puzzle file",
+            "default": "${workspaceFolder}/sudoku.txt"
+        }
+    ]
+}

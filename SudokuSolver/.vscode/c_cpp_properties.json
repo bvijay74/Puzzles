@@ -1,0 +1,17 @@
+{
+    "configurations": [
+        {
+            "name": "macOS (Homebrew LLVM)",
+            "compilerPath": "/opt/homebrew/opt/llvm/bin/clang++",
+            "cppStandard": "gnu++23",
+            "intelliSenseMode": "macos-clang-arm64",
+            "includePath": [
+                "${workspaceFolder}/SudokuAlgorithm"
+            ],
+            "defines": [
+                "DEBUG"
+            ]
+        }
+    ],
+    "version": 4
+}

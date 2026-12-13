@@ -1,35 +1,26 @@
-// Copyright 2018 Vijayakumar Balakrishnan
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright 2018-2026 Vijayakumar Balakrishnan
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http ://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License version 3 as published by the Free
+// Software Foundation. It is distributed WITHOUT ANY WARRANTY; see the LICENSE
+// file or <https://www.gnu.org/licenses/>.
 
 //
 //  Cell.cpp
 //  SudokuAlgorithm
 //
 
+#include <stdexcept>
+
 #include "Cell.h"
 
 namespace SudokuAlgorithm {
-    UShort Cell::cell_count = 0;
-    
-    Cell::Cell() {
-		// Cell object creation is tracked to assign row and column numbers
-        row_ = cell_count/GRID_WIDTH;
-        column_ = cell_count%GRID_WIDTH;
-        cell_count++;
-        if (cell_count == NUM_GRID_CELLS) {
-            cell_count = 0;
+    // Each cell is told its position by the owning Grid, so any number of
+    // grids can be created independently (and on different threads).
+    Cell::Cell(UShort row, UShort column) : row_(row), column_(column) {
+        if (row >= GRID_WIDTH || column >= GRID_WIDTH) {
+            throw std::out_of_range("Cell");
         }
-        empty_ = true;
     }
 }

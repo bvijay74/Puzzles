@@ -1,0 +1,47 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "make: debug",
+            "type": "shell",
+            "command": "make -j CONFIG=debug",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "make: release",
+            "type": "shell",
+            "command": "make -j CONFIG=release",
+            "group": "build",
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "make: clean",
+            "type": "shell",
+            "command": "make distclean",
+            "problemMatcher": []
+        },
+        {
+            "label": "run: SudokuSolver",
+            "type": "shell",
+            "command": "make CONFIG=debug run-solver",
+            "presentation": { "focus": true, "panel": "dedicated" },
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        },
+        {
+            "label": "run: SudokuEulerProject",
+            "type": "shell",
+            "command": "make CONFIG=debug run-euler PUZZLES='${input:puzzleFile}'",
+            "presentation": { "focus": true, "panel": "dedicated" },
+            "problemMatcher": { "base": "$gcc", "fileLocation": ["relative", "${workspaceFolder}"] }
+        }
+    ],
+    "inputs": [
+        {
+            "id": "puzzleFile",
+            "type": "promptString",
+            "description": "Project Euler #96 puzzle file",
+            "default": "sudoku.txt"
+        }
+    ]
+}
