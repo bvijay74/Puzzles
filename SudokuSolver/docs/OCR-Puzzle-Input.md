@@ -4,7 +4,7 @@ Status: **proposed, not implemented yet**
 
 ## Goal
 
-Today, a puzzle from a newspaper, a puzzle book or a website has to be typed in with **Enter Your Own Puzzle**, or pasted as 81 characters. Instead, the player should be able to show the app a picture of the puzzle and have the givens read automatically. The picture can be a photo, a screenshot, an image file or a live camera frame.
+Today, a puzzle from a newspaper, a puzzle book or a website has to be typed in with **Enter Your Own Puzzle**, or pasted as 81 characters. Instead, the player should be able to show the app a picture of the puzzle and have the givens read automatically. The picture can be a photo, a screenshot, an image file or a live camera frame. Add a menu option Puzzle > Scan and a Scan toolbar button. Scan puzzles from camera, image in the clipboard and from an image file. Provide these three options in the menu and in toolbar. Clipboard allows puzzle to be scanned from a screenshot. If the puzzle cannot be read from the image, then show an error message.
 
 Reading a printed Sudoku takes four steps:
 
