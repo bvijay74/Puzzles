@@ -11,7 +11,26 @@ qt_add_library(SnapSudokuQtCore STATIC
     RevealAnimation.cpp RevealAnimation.h
     MainWindow.cpp MainWindow.h
     Icons.cpp Icons.h
+    PuzzleScanner.h
 )
+
+# Scan Puzzle: OCR with Apple Vision on macOS. Other platforms build a stub that
+# finds nothing, and the app hides the Scan Puzzle menu and toolbar button.
+if(APPLE)
+    target_sources(SnapSudokuQtCore PRIVATE PuzzleScanner.mm)
+    set_source_files_properties(PuzzleScanner.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_compile_definitions(SnapSudokuQtCore PUBLIC SUDOKU_HAVE_SCANNER)
+    target_link_libraries(SnapSudokuQtCore PUBLIC
+        "-framework Vision" "-framework CoreImage" "-framework CoreGraphics" "-framework Foundation")
+    # The camera window needs Qt Multimedia; without it, From Camera… is left out
+    if(TARGET Qt6::Multimedia)
+        target_sources(SnapSudokuQtCore PRIVATE CameraDialog.cpp CameraDialog.h)
+        target_compile_definitions(SnapSudokuQtCore PUBLIC SUDOKU_HAVE_CAMERA)
+        target_link_libraries(SnapSudokuQtCore PUBLIC Qt6::Multimedia)
+    endif()
+else()
+    target_sources(SnapSudokuQtCore PRIVATE PuzzleScanner_stub.cpp)
+endif()
 
 qt_add_resources(SnapSudokuQtCore "icons"
     PREFIX "/"
@@ -21,6 +40,7 @@ qt_add_resources(SnapSudokuQtCore "icons"
         icons/notes.svg
         icons/solve.svg
         icons/undo.svg
+        icons/scan.svg
         icons/app-icon.png
 )
 
@@ -59,6 +79,9 @@ set_target_properties(SnapSudokuQt PROPERTIES
     MACOSX_BUNDLE_ICON_FILE "SnapSudoku.icns"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    # Our own Info.plist, for the camera usage description (NSCameraUsageDescription).
+    # With that key Qt also links its camera permission plugin.
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
 )
 
 target_link_libraries(SnapSudokuQt PRIVATE SnapSudokuQtCore)

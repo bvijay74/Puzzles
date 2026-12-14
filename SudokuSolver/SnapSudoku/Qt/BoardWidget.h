@@ -27,6 +27,7 @@
 
 #include <QWidget>
 
+#include <array>
 #include <vector>
 
 class BoardGeometry;
@@ -65,6 +66,11 @@ public:
     // matching one of the selected cell's notes: drawn in blue (clashing notes stay red)
     bool isMatchingNote(int index, int number) const;
 
+    // Scanned cells the player should check against the picture: drawn with an
+    // orange outline until the player changes that cell or the game starts
+    void setUncertainCells(const std::vector<int>& cells);
+    bool isUncertain(int index) const { return uncertain_[index] >= 0; }
+
     QSize sizeHint() const override { return {540, 540}; }
     QSize minimumSizeHint() const override { return {270, 270}; }
     bool hasHeightForWidth() const override { return true; }
@@ -95,6 +101,7 @@ private:
     void tabForward();
     void tabBackward();
     void validateNoteFocus();
+    void clearCheckedUncertainCells();   // the player changed them, or the game started
 
     GameModel* model_;
     int selected_ = 0;
@@ -104,4 +111,5 @@ private:
     bool shiftAlone_ = false;   // Shift is down and no other key or click has happened since
 
     RevealAnimation* reveal_;
+    std::array<int, 81> uncertain_;   // the cell's value when it was marked uncertain, or -1
 };

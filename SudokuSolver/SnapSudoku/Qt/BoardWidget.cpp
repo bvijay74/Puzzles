@@ -34,8 +34,10 @@ BoardWidget::BoardWidget(GameModel* model, QWidget* parent)
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
     connect(reveal_, &RevealAnimation::frameChanged, this, qOverload<>(&QWidget::update));
+    uncertain_.fill(-1);
     connect(model_, &GameModel::changed, this, [this] {
         finishReveal();   // the board changed again (undo, new game...): stop animating
+        clearCheckedUncertainCells();
         validateNoteFocus();
         update();
     });
@@ -59,6 +61,25 @@ double BoardWidget::revealAlpha(int index) const {
 
 bool BoardWidget::isMatchingNote(int index, int number) const {
     return boardStyle().isMatchingNote(index, number);
+}
+
+void BoardWidget::setUncertainCells(const std::vector<int>& cells) {
+    uncertain_.fill(-1);
+    for (int i : cells) {
+        if (i >= 0 && i < kCount) {
+            uncertain_[i] = model_->value(i);
+        }
+    }
+    update();
+}
+
+void BoardWidget::clearCheckedUncertainCells() {
+    const bool editing = model_->mode() == GameModel::Mode::Editing;
+    for (int i = 0; i < kCount; i++) {
+        if (uncertain_[i] >= 0 && (!editing || model_->value(i) != uncertain_[i])) {
+            uncertain_[i] = -1;
+        }
+    }
 }
 
 void BoardWidget::setSelectedIndex(int index, int note) {
@@ -181,6 +202,15 @@ void BoardWidget::paintEvent(QPaintEvent*) {
         paintCell(painter, geometry, style, i);
     }
     paintGrid(painter, geometry, style.theme());
+
+    // Scanned cells to check against the picture
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(style.theme().uncertainLine, 2.5));
+    for (int i = 0; i < kCount; i++) {
+        if (isUncertain(i)) {
+            painter.drawRoundedRect(geometry.cellRect(i).adjusted(3.5, 3.5, -3.5, -3.5), 3, 3);
+        }
+    }
 
     // Selection outline (also shows keyboard focus)
     if (hasFocus()) {
