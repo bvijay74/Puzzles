@@ -60,15 +60,15 @@ Besides `Grid`, the library offers board-level helpers that work on a plain `Boa
 
 #### Qt version (`SudokuSolver/SnapSudoku/Qt/`)
 
-The Qt version is a Qt 6 Widgets game. The name looks ahead to scanning puzzles from the camera or the screen by OCR (planned, see below). Its icon is `SudokuSolver/SnapSudoku/Qt/icons/app-icon.png`: the window icon on other platforms, and on macOS the build turns it into `SnapSudoku.icns` (padded to Apple's icon grid) whenever it changes.
+The Qt version is a Qt 6 Widgets game. On macOS it can scan a puzzle from the camera, a screenshot or an image file by OCR (see below). Its icon is `SudokuSolver/SnapSudoku/Qt/icons/app-icon.png`: the window icon on other platforms, and on macOS the build turns it into `SnapSudoku.icns` (padded to Apple's icon grid) whenever it changes.
 
 - The first launch starts a new puzzle of random difficulty. An unsolved game, with its time, is saved on exit and resumed on the next launch. A game saved by the app under its old name, *Sudoku*, is carried over the first time SnapSudoku runs.
 
-- Toolbar above the board: **New Puzzle** (Easy / Medium / Hard / Enter Your Own Puzzle), **Notes** (switch between numbers and pencil notes), **Erase** (toggle: eraser cursor, every click erases a number or note until Erase is pressed again). Notes and Erase turn blue while active, and Erase is unavailable while Notes is on. **Undo**, **Solve**.
+- Toolbar above the board: **New Puzzle** (Easy / Medium / Hard / Enter Your Own Puzzle), **Scan** (macOS only: From Camera… / From Clipboard / From Image File…), **Notes** (switch between numbers and pencil notes), **Erase** (toggle: eraser cursor, every click erases a number or note until Erase is pressed again). Notes and Erase turn blue while active, and Erase is unavailable while Notes is on. **Undo**, **Solve**.
 - **View › Appearance**: *System* (the default, follows the macOS setting), *Light* or *Dark*. The choice is remembered.
-- Menus: *Puzzle* (New Puzzle, Enter Your Own Puzzle, Copy / Paste Puzzle), *Play* (Fill All Candidates, Undo, Erase All, Solve) and *View* (Appearance).
+- Menus: *Puzzle* (New Puzzle, Enter Your Own Puzzle, Scan Puzzle on macOS, Copy / Paste Puzzle), *Play* (Fill All Candidates, Undo, Erase All, Solve) and *View* (Appearance, and on macOS Scanned Picture).
 - **Solve** fades the missing numbers in one after another, in the order the logical solver found them through the `Grid` callback. A click or key press shows them all at once. Undoing a solve puts the puzzle back into play and restarts the clock.
-- Planned: entering a puzzle from a photo, a screenshot or the camera by OCR. See [SudokuSolver/docs/OCR-Puzzle-Input.md](SudokuSolver/docs/OCR-Puzzle-Input.md).
+- **Scan Puzzle** (macOS only; Apple Vision, nothing to install) reads a printed puzzle from the camera, from a picture on the clipboard (⌘⇧⌃4 copies part of the screen) or from an image file. Dropping an image file on the window, or **Paste Puzzle** (⌘V) with a picture on the clipboard, scans it too. The puzzle opens in editing mode with the straightened picture beside the board; cells the scanner wasn't sure of are outlined in orange until you change them. Check the numbers, fix any misreads, then press **Start**. If nothing can be read, the app says "No puzzle found". The camera window captures by itself once the puzzle is held still; the first time, macOS asks for camera access. Design: [SudokuSolver/docs/OCR-Puzzle-Input.md](SudokuSolver/docs/OCR-Puzzle-Input.md).
 - Numbers and notes that clash with a number in the same row, column or block are shown in red. Placing a number never changes other cells' notes.
 
 It is built with CMake against the Qt kit (Apple clang + libc++, the same toolchain Qt was built with), from `SudokuSolver/`:

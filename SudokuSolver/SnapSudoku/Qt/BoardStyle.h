@@ -36,6 +36,7 @@ struct BoardTheme {
     QColor noteText;
     QColor thinLine;       // between cells
     QColor thickLine;      // between blocks
+    QColor uncertainLine;  // outline of a scanned cell the player should check
 
     static BoardTheme forPalette(const QPalette& palette);
 };

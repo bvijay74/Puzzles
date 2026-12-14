@@ -40,6 +40,9 @@ public:
 
     // Editing mode: the player types in a puzzle from a newspaper/book
     void startEditing();
+    // Editing mode with these numbers already filled in (a pasted or scanned puzzle).
+    // No undo steps are added. False (and nothing changes) if a value is not 0-9.
+    bool loadForEditing(const SudokuAlgorithm::Board& board);
     // Validate the typed-in puzzle and start playing it; returns an error message on failure
     std::optional<QString> finishEditing();
 

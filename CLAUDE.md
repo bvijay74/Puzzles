@@ -56,7 +56,7 @@ Tests are plain executables: `Tests/PuzzleTests.cpp` is a hand-rolled `Check()`-
 
 Behaviour the GUI tests enforce: placing a number never clears other cells' notes; Erase is a sticky toggle; undoing a Solve returns to play and restarts the clock. The root `README.md` (one level above `SudokuSolver/`) lists the full key bindings and UI behaviour.
 
-`docs/OCR-Puzzle-Input.md` is a proposed (not implemented) design for entering puzzles from images/camera via Apple Vision + Qt Multimedia.
+Scan Puzzle (OCR, macOS only) follows `docs/OCR-Puzzle-Input.md`: `PuzzleScanner.mm` (Apple Vision + Core Image, ARC; `PuzzleScanner_stub.cpp` elsewhere, where `PuzzleScanner::kAvailable` is false and the Scan menu, toolbar button and drag and drop are hidden) and `CameraDialog` (Qt Multimedia; built only when `Qt6::Multimedia` is found, `SUDOKU_HAVE_CAMERA`). The bundle's `Info.plist.in` carries `NSCameraUsageDescription`. Scan tests in `GuiTests` `QSKIP` off macOS.
 
 ## License
 

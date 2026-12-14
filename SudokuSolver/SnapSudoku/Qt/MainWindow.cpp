@@ -15,6 +15,9 @@
 #include "BoardWidget.h"
 #include "GameModel.h"
 #include "Icons.h"
+#ifdef SUDOKU_HAVE_CAMERA
+#include "CameraDialog.h"
+#endif
 
 #include <QPushButton>
 #include <QActionGroup>
@@ -23,11 +26,19 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDockWidget>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QStandardPaths>
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QStatusBar>
@@ -36,6 +47,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
+
+#include <algorithm>
+#include <utility>
 
 using namespace SudokuAlgorithm;
 
@@ -92,6 +106,16 @@ namespace {
         }
         return notes;
     }
+
+    // The local image file a drag carries, if any
+    QString DroppedImageFile(const QMimeData* mime) {
+        if (!mime || !mime->hasUrls() || mime->urls().size() != 1 || !mime->urls().front().isLocalFile()) {
+            return {};
+        }
+        const QString path = mime->urls().front().toLocalFile();
+        const QByteArray suffix = QFileInfo(path).suffix().toLower().toLatin1();
+        return QImageReader::supportedImageFormats().contains(suffix) ? path : QString();
+    }
 }
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), model_(new GameModel(this)) {
@@ -123,9 +147,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), model_(new GameMo
     connect(model_, &GameModel::solved, this, &MainWindow::onSolved);
     connect(board_, &BoardWidget::notesModeChanged, this, &MainWindow::refreshUi);
     connect(board_, &BoardWidget::eraseModeChanged, this, &MainWindow::refreshUi);
+    connect(&scanner_, &QFutureWatcher<std::optional<PuzzleScanner::ScanResult>>::finished,
+            this, &MainWindow::onScanFinished);
 
     // Puzzle generation runs on a worker thread so the window stays responsive
     connect(&generator_, &QFutureWatcher<GeneratedPuzzle>::finished, this, [this] {
+        if (std::exchange(ignoreGenerated_, false)) {
+            return;   // the player has moved on to a puzzle of their own
+        }
         const auto generated = generator_.result();
         assisted_ = false;
         model_->startGame(generated.puzzle, generated.solution);
@@ -151,6 +180,10 @@ void MainWindow::createActions() {
         }
     }
     puzzleMenu->addAction(tr("Enter Your Own Puzzle"), this, &MainWindow::enterPuzzle);
+    if (PuzzleScanner::kAvailable) {
+        createScanActions();
+        puzzleMenu->addMenu(scanMenu_);
+    }
     puzzleMenu->addSeparator();
     puzzleMenu->addAction(tr("Copy Puzzle"), QKeySequence::Copy, this, &MainWindow::copyPuzzle);
     puzzleMenu->addAction(tr("Paste Puzzle"), QKeySequence::Paste, this, &MainWindow::pastePuzzle);
@@ -194,6 +227,10 @@ void MainWindow::createActions() {
         action->setChecked(scheme == saved);
         schemes->addAction(action);
     }
+    if (scanDock_) {
+        view->addSeparator();
+        view->addAction(scanDock_->toggleViewAction());
+    }
 
     // Toolbar-only actions
     newPuzzleAction_ = new QAction(tr("New Puzzle"), this);
@@ -227,6 +264,42 @@ void MainWindow::createActions() {
     solveAction_->setToolTip(tr("Fill in the solution"));
 }
 
+void MainWindow::createScanActions() {
+    // The same three items in Puzzle › Scan Puzzle and under the toolbar's Scan button.
+    // Two menus, because QAction::setMenu renames its menu after the action.
+    QList<QAction*> sources;
+#ifdef SUDOKU_HAVE_CAMERA
+    sources << new QAction(tr("From Camera…"), this);
+    connect(sources.back(), &QAction::triggered, this, &MainWindow::scanFromCamera);
+#endif
+    sources << new QAction(tr("From Clipboard"), this);
+    connect(sources.back(), &QAction::triggered, this, &MainWindow::scanFromClipboard);
+    sources << new QAction(tr("From Image File…"), this);
+    connect(sources.back(), &QAction::triggered, this, &MainWindow::scanFromFile);
+
+    scanMenu_ = new QMenu(tr("Scan Puzzle"), this);
+    scanMenu_->addActions(sources);
+    auto* toolbarMenu = new QMenu(this);
+    toolbarMenu->addActions(sources);
+
+    scanAction_ = new QAction(tr("Scan"), this);
+    scanAction_->setToolTip(tr("Read a puzzle from the camera, a screenshot or an image file"));
+    scanAction_->setMenu(toolbarMenu);
+
+    // The straightened grid, beside the board, to check the numbers against
+    scanPicture_ = new QLabel;
+    scanPicture_->setAlignment(Qt::AlignCenter);
+    scanPicture_->setMinimumSize(240, 240);
+    scanDock_ = new QDockWidget(tr("Scanned Picture"), this);
+    scanDock_->setObjectName(QStringLiteral("scannedPicture"));
+    scanDock_->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable);
+    scanDock_->setWidget(scanPicture_);
+    addDockWidget(Qt::RightDockWidgetArea, scanDock_);
+    scanDock_->hide();
+
+    setAcceptDrops(true);
+}
+
 void MainWindow::createToolBar() {
     auto* bar = addToolBar(tr("Tools"));
     bar->setMovable(false);
@@ -240,6 +313,13 @@ void MainWindow::createToolBar() {
         button->setPopupMode(QToolButton::InstantPopup);
         // The menu arrow would overlap the label under the icon
         button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; width: 0; }"));
+    }
+    if (scanAction_) {
+        bar->addAction(scanAction_);
+        if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(scanAction_))) {
+            button->setPopupMode(QToolButton::InstantPopup);
+            button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; width: 0; }"));
+        }
     }
     bar->addAction(notesAction_);
     bar->addAction(eraseAction_);
@@ -274,6 +354,9 @@ void MainWindow::updateIcons() {
     eraseAction_->setIcon(Icons::icon(QStringLiteral("eraser"), pal));
     undoAction_->setIcon(Icons::icon(QStringLiteral("undo"), pal));
     solveAction_->setIcon(Icons::icon(QStringLiteral("solve"), pal));
+    if (scanAction_) {
+        scanAction_->setIcon(Icons::icon(QStringLiteral("scan"), pal));
+    }
 
     // Toolbar buttons are drawn from one style sheet in every state. A rule for
     // :checked alone made a checked button use the style sheet's smaller box while
@@ -368,10 +451,13 @@ bool MainWindow::restoreState() {
 // --- Puzzle actions -------------------------------------------------------------
 
 void MainWindow::newGame(Difficulty difficulty) {
+    ignoreGenerated_ = false;   // a puzzle still being generated is wanted after all
     if (generator_.isRunning()) {
         return;
     }
     difficulty_ = difficulty;
+    scannedPuzzle_ = false;
+    hideScanPicture();
     board_->setEraseMode(false);
     stopClock();
     statusLabel_->setText(tr("Generating a %1 puzzle…").arg(DifficultyName(difficulty).toLower()));
@@ -380,13 +466,21 @@ void MainWindow::newGame(Difficulty difficulty) {
 }
 
 void MainWindow::enterPuzzle() {
+    beginEditing(Board{});
+}
+
+void MainWindow::beginEditing(const Board& board) {
+    ignoreGenerated_ = generator_.isRunning();
+    scannedPuzzle_ = false;
+    hideScanPicture();
     stopClock();
     baseMs_ = 0;
     clockLabel_->clear();
     difficulty_.reset();
     board_->setNotesMode(false);
     board_->setEraseMode(false);
-    model_->startEditing();
+    board_->setUncertainCells({});
+    model_->loadForEditing(board);
     board_->setSelectedIndex(0);
     board_->setFocus();
 }
@@ -396,9 +490,21 @@ bool MainWindow::startEnteredPuzzle() {
         return true;
     }
     if (auto error = model_->finishEditing()) {
-        QMessageBox::warning(this, tr("Can't use this puzzle"), *error);
+        QMessageBox box(QMessageBox::Warning, tr("Can't use this puzzle"), *error, QMessageBox::Ok, this);
+        if (scannedPuzzle_) {
+            bool outlined = false;
+            for (int i = 0; i < NUM_GRID_CELLS; i++) {
+                outlined = outlined || board_->isUncertain(i);
+            }
+            box.setInformativeText(outlined
+                ? tr("A number was probably misread. Compare the board with the picture, "
+                     "starting with the cells outlined in orange.")
+                : tr("A number was probably misread. Compare the board with the picture."));
+        }
+        box.exec();
         return false;
     }
+    scannedPuzzle_ = false;
     difficulty_.reset();
     assisted_ = false;
     startClock(0);
@@ -415,19 +521,146 @@ void MainWindow::copyPuzzle() {
 }
 
 void MainWindow::pastePuzzle() {
+    // A picture on the clipboard (a screenshot) is scanned; text is read as 81 cells
+    if (PuzzleScanner::kAvailable) {
+        if (const QMimeData* mime = QApplication::clipboard()->mimeData(); mime && mime->hasImage()) {
+            scanFromClipboard();
+            return;
+        }
+    }
     const auto board = ParseBoard(QApplication::clipboard()->text().toStdString());
     if (!board) {
         QMessageBox::information(this, tr("Paste Puzzle"),
             tr("The clipboard should hold 81 cells: digits, with 0, '.' or X for blanks."));
         return;
     }
-    enterPuzzle();
+    beginEditing(*board);
+    startEnteredPuzzle();
+}
+
+// --- Scanning -------------------------------------------------------------------
+
+void MainWindow::scanFromCamera() {
+#ifdef SUDOKU_HAVE_CAMERA
+    CameraDialog dialog(this);
+    if (dialog.exec() == QDialog::Accepted) {
+        scanImage(dialog.capturedImage());
+    }
+#endif
+}
+
+void MainWindow::scanFromClipboard() {
+    const QImage image = QApplication::clipboard()->image();
+    if (image.isNull()) {
+        QMessageBox box(QMessageBox::Information, tr("Scan Puzzle"),
+            tr("There is no picture on the clipboard."), QMessageBox::Ok, this);
+        box.setInformativeText(tr("To scan a puzzle on the screen, press ⌘⇧⌃4, select the puzzle, "
+                                  "then choose Scan Puzzle › From Clipboard again."));
+        box.exec();
+        return;
+    }
+    scanImage(image);
+}
+
+void MainWindow::scanFromFile() {
+    QStringList patterns;
+    for (const QByteArray& format : QImageReader::supportedImageFormats()) {
+        patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    }
+    const QString path = QFileDialog::getOpenFileName(this, tr("Scan Puzzle from Image File"),
+        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+        tr("Images (%1)").arg(patterns.join(QLatin1Char(' '))));
+    if (!path.isEmpty()) {
+        scanFile(path);
+    }
+}
+
+void MainWindow::scanFile(const QString& path) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);   // phone photos: follow the EXIF orientation
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        QMessageBox::warning(this, tr("Scan Puzzle"),
+            tr("“%1” could not be opened as a picture: %2").arg(QFileInfo(path).fileName(), reader.errorString()));
+        return;
+    }
+    scanImage(image);
+}
+
+void MainWindow::scanImage(const QImage& image) {
+    if (scanner_.isRunning() || image.isNull()) {
+        return;
+    }
+    statusLabel_->setText(tr("Reading puzzle…"));
+    QApplication::setOverrideCursor(Qt::BusyCursor);
+    scanner_.setFuture(QtConcurrent::run([image] { return PuzzleScanner::scanPuzzle(image); }));
+    refreshUi();
+}
+
+void MainWindow::onScanFinished() {
+    QApplication::restoreOverrideCursor();
+    const auto result = scanner_.result();
+    if (!result) {
+        refreshUi();
+        QMessageBox box(QMessageBox::Warning, tr("No puzzle found"),
+            tr("No puzzle found in the picture."), QMessageBox::Ok, this);
+        box.setInformativeText(tr("Make sure the whole grid is in the picture, sharp and not too small, "
+                                  "then try again. You can also type the puzzle in with Enter Your Own Puzzle."));
+        box.exec();
+        return;
+    }
+
+    // Editing mode, so the player checks the numbers against the picture before pressing Start
+    beginEditing(result->board);
+    scannedPuzzle_ = true;
+    std::vector<int> uncertain;
     for (int i = 0; i < NUM_GRID_CELLS; i++) {
-        if ((*board)[i] != 0) {
-            model_->setValue(i, (*board)[i]);
+        if (result->confidence[i] < PuzzleScanner::kUncertain) {
+            uncertain.push_back(i);
         }
     }
-    startEnteredPuzzle();
+    board_->setUncertainCells(uncertain);
+    showScanPicture(result->gridImage);
+    refreshUi();
+}
+
+void MainWindow::showScanPicture(const QImage& grid) {
+    if (!scanDock_) {
+        return;
+    }
+    constexpr int side = 360;
+    scanPicture_->setPixmap(QPixmap::fromImage(grid.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    if (!scanDock_->isVisible() && !scanDock_->isFloating()) {
+        resize(width() + side + 24, height());   // room for the picture, so the board keeps its size
+    }
+    scanDock_->show();
+}
+
+void MainWindow::hideScanPicture() {
+    if (scanDock_ && scanDock_->isVisible()) {
+        if (!scanDock_->isFloating()) {
+            resize(std::max(600, width() - scanDock_->width()), height());
+        }
+        scanDock_->hide();
+    }
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    const QMimeData* mime = event->mimeData();
+    if (PuzzleScanner::kAvailable && (!DroppedImageFile(mime).isEmpty() || mime->hasImage())) {
+        event->acceptProposedAction();
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    const QMimeData* mime = event->mimeData();
+    if (const QString path = DroppedImageFile(mime); !path.isEmpty()) {
+        event->acceptProposedAction();
+        scanFile(path);
+    } else if (mime->hasImage()) {
+        event->acceptProposedAction();
+        scanImage(qvariant_cast<QImage>(mime->imageData()));
+    }
 }
 
 void MainWindow::eraseAll() {
@@ -515,6 +748,10 @@ void MainWindow::refreshUi() {
     eraseAction_->setEnabled(!model_->isSolved() && !board_->notesMode());   // no erasing while entering notes
     solveAction_->setEnabled(editing || playing);
     startAction_->setVisible(editing);
+    if (scanAction_) {
+        scanAction_->setEnabled(!scanner_.isRunning());
+        scanMenu_->setEnabled(!scanner_.isRunning());
+    }
 
     {
         const QSignalBlocker block(notesAction_);
@@ -527,6 +764,10 @@ void MainWindow::refreshUi() {
 
     if (board_->eraseMode()) {
         statusLabel_->setText(tr("Erase mode: click numbers or notes to erase them. Press Erase again to stop."));
+    } else if (scanner_.isRunning()) {
+        statusLabel_->setText(tr("Reading puzzle…"));
+    } else if (editing && scannedPuzzle_) {
+        statusLabel_->setText(tr("Check the numbers against the picture, fix any mistakes, then press Start."));
     } else if (editing) {
         statusLabel_->setText(tr("Type the puzzle's numbers, then press Start (or Solve)."));
     } else if (model_->isSolved()) {

@@ -15,8 +15,14 @@
 //  save screenshots of the window.
 //
 
+#include <QApplication>
+#include <QClipboard>
+#include <QMessageBox>
+#include <QPainter>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <QTransform>
 #include <QTest>
 #include <QToolBar>
 #include <QToolButton>
@@ -30,6 +36,7 @@
 #include "BoardWidget.h"
 #include "GameModel.h"
 #include "MainWindow.h"
+#include "PuzzleScanner.h"
 
 using namespace SudokuAlgorithm;
 
@@ -59,6 +66,43 @@ private:
         if (!dir.isEmpty()) {
             w.grab().save(dir + "/" + name + ".png");
         }
+    }
+
+    // The sample puzzle as the app draws it: a picture to scan with no copyright issues
+    QImage renderedSample() {
+        GameModel model;
+        model.startGame(SamplePuzzle(), *SolveByBacktracking(SamplePuzzle()));
+        BoardWidget board(&model);
+        board.resize(540, 540);
+        return board.grab().toImage();
+    }
+
+    // The same picture, tilted and in perspective on a larger grey background (like a photo)
+    QImage tiltedSample() {
+        const QImage flat = renderedSample();
+        QImage photo(1000, 900, QImage::Format_ARGB32_Premultiplied);
+        photo.fill(QColor(0x8a, 0x84, 0x7a));
+        QTransform transform;
+        const QPolygonF from({QPointF(0, 0), QPointF(flat.width(), 0),
+                              QPointF(flat.width(), flat.height()), QPointF(0, flat.height())});
+        const QPolygonF to({QPointF(170, 110), QPointF(800, 70), QPointF(850, 780), QPointF(120, 820)});
+        if (!QTransform::quadToQuad(from, to, transform)) {
+            return {};
+        }
+        QPainter painter(&photo);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setTransform(transform);
+        painter.drawImage(0, 0, flat);
+        return photo;
+    }
+
+    static QMenu* findMenu(QWidget& window, const QString& title) {
+        for (auto* menu : window.findChildren<QMenu*>()) {
+            if (menu->title() == title) {
+                return menu;
+            }
+        }
+        return nullptr;
     }
 
 private slots:
@@ -382,6 +426,126 @@ private slots:
         QCOMPARE(board.cursor().shape(), Qt::ArrowCursor);
     }
 
+    void loadForEditingFillsWithoutUndo() {
+        GameModel model;
+        start(model);
+        model.setValue(0, 5);
+        QVERIFY(model.loadForEditing(SamplePuzzle()));
+        QCOMPARE(model.mode(), GameModel::Mode::Editing);
+        QCOMPARE(model.values(), SamplePuzzle());
+        QVERIFY(!model.canUndo());
+        QVERIFY(!model.solution());
+        QVERIFY(!model.finishEditing());            // a valid puzzle starts as usual
+        QCOMPARE(model.mode(), GameModel::Mode::Playing);
+        QCOMPARE(model.givens(), SamplePuzzle());
+
+        Board bad = SamplePuzzle();
+        bad[0] = 10;
+        QVERIFY(!model.loadForEditing(bad));        // refused, nothing changed
+        QCOMPARE(model.mode(), GameModel::Mode::Playing);
+    }
+
+    void uncertainCellsClearWhenEdited() {
+        GameModel model;
+        QVERIFY(model.loadForEditing(SamplePuzzle()));
+        BoardWidget board(&model);
+        board.resize(450, 450);
+        board.setUncertainCells({0, 1, 2});         // r1c1 is empty, r1c2 and r1c3 hold 3 and 1
+        QVERIFY(board.isUncertain(0) && board.isUncertain(1) && board.isUncertain(2));
+        shoot(board, "uncertain-cells");
+
+        model.setValue(1, 8);                       // the player corrects r1c2
+        QVERIFY(!board.isUncertain(1));
+        QVERIFY(board.isUncertain(0) && board.isUncertain(2));
+        model.setValue(5, 7);                       // another cell: no change
+        QVERIFY(board.isUncertain(2));
+
+        model.setValue(1, 3);
+        QVERIFY(!model.finishEditing());            // the game starts: no outlines left
+        QVERIFY(!board.isUncertain(0) && !board.isUncertain(2));
+    }
+
+    void scanMenuOnlyWhereAvailable() {
+        QSettings().clear();
+        MainWindow window;
+        QMenu* scan = findMenu(window, QStringLiteral("Scan Puzzle"));
+        QCOMPARE(scan != nullptr, PuzzleScanner::kAvailable);
+        if (!scan) {
+            QVERIFY(!window.acceptDrops());
+            return;
+        }
+        QStringList items;
+        for (auto* a : scan->actions()) {
+            items << a->text();
+        }
+        QVERIFY(items.contains(QStringLiteral("From Clipboard")));
+        QVERIFY(items.contains(QStringLiteral("From Image File…")));
+        QVERIFY(window.acceptDrops());
+    }
+
+    void scanRenderedBoard() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        const QImage flat = renderedSample();
+        const QImage tilted = tiltedSample();
+        QVERIFY(!tilted.isNull());
+        const QString dir = qEnvironmentVariable("SUDOKU_SCREENSHOTS");
+        if (!dir.isEmpty()) {
+            tilted.save(dir + "/scan-tilted-input.png");
+        }
+        for (const auto& [name, image] : {std::pair("flat", flat), std::pair("tilted", tilted)}) {
+            const auto result = PuzzleScanner::scanPuzzle(image);
+            QVERIFY2(result.has_value(), name);
+            if (result->board != SamplePuzzle()) {
+                qWarning() << name << "read" << QString::fromStdString(FormatBoard(result->board));
+            }
+            QCOMPARE(result->board, SamplePuzzle());
+            QCOMPARE(result->gridImage.size(), QSize(900, 900));
+            if (!dir.isEmpty()) {
+                result->gridImage.save(dir + "/scan-" + name + "-grid.png");
+            }
+        }
+    }
+
+    void scanBlankImageFindsNoPuzzle() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QImage blank(800, 600, QImage::Format_ARGB32_Premultiplied);
+        blank.fill(Qt::white);
+        QVERIFY(!PuzzleScanner::scanPuzzle(blank));
+
+        // The app says so: Scan Puzzle › From Clipboard with a blank picture
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        QApplication::clipboard()->setImage(blank);
+
+        QString shown;
+        QTimer closer;
+        connect(&closer, &QTimer::timeout, this, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                shown = box->text();
+                box->accept();
+            }
+        });
+        closer.start(50);
+        QMenu* scan = findMenu(window, QStringLiteral("Scan Puzzle"));
+        QVERIFY(scan);
+        for (auto* a : scan->actions()) {
+            if (a->text() == QStringLiteral("From Clipboard")) {
+                a->trigger();
+            }
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!shown.isEmpty(), 20000);
+        QVERIFY(shown.contains(QStringLiteral("No puzzle found")));
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);   // the game was left alone
+    }
+
     void toolbarButtonsKeepTheirPlaceWhenToggled() {
         QSettings().clear();
         MainWindow window;
@@ -529,7 +693,10 @@ private slots:
                     tools << a->text();
                 }
             }
-            QCOMPARE(tools, (QStringList{"New Puzzle", "Notes", "Erase", "Undo", "Solve"}));
+            const QStringList expectedTools = PuzzleScanner::kAvailable
+                ? QStringList{"New Puzzle", "Scan", "Notes", "Erase", "Undo", "Solve"}
+                : QStringList{"New Puzzle", "Notes", "Erase", "Undo", "Solve"};
+            QCOMPARE(tools, expectedTools);
 
             int empty = 0;
             while (model->value(empty) != 0) {

@@ -1,6 +1,6 @@
 # Design: entering a puzzle from an image, the screen or the camera (OCR)
 
-Status: **proposed, not implemented yet**
+Status: **implemented for macOS** (the Qt version). Other platforms build a stub and hide Scan Puzzle. Differences from the text below: Scan Puzzle has its own **Scan** toolbar button rather than an entry in the New Puzzle menu, and the camera window's auto-capture is on by default.
 
 ## Goal
 

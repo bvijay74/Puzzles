@@ -21,6 +21,12 @@ endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(APPLE)
+    # SnapSudoku's puzzle scanner (Apple Vision) is Objective-C++
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 23)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(SUDOKU_BUILD_GUI "Build the Qt version of SnapSudoku (needs Qt 6 Widgets)" ON)
@@ -66,7 +72,8 @@ endif()
 
 # --- Qt GUI ----------------------------------------------------------------------------
 if(SUDOKU_BUILD_GUI)
-    find_package(Qt6 6.5 QUIET COMPONENTS Widgets Concurrent Svg)
+    # Multimedia (the camera for Scan Puzzle) is optional
+    find_package(Qt6 6.5 QUIET COMPONENTS Widgets Concurrent Svg OPTIONAL_COMPONENTS Multimedia)
     if(NOT Qt6_FOUND AND APPLE)
         # Fall back to the newest kit from the Qt online installer (~/Qt/<version>/macos),
         # so the build survives Qt upgrades that remove the previously used version.
@@ -76,7 +83,8 @@ if(SUDOKU_BUILD_GUI)
             list(GET _qt_kits 0 _qt_kit)
             message(STATUS "Using Qt kit ${_qt_kit}")
             unset(Qt6_DIR CACHE)
-            find_package(Qt6 6.5 QUIET COMPONENTS Widgets Concurrent Svg PATHS "${_qt_kit}" NO_DEFAULT_PATH)
+            find_package(Qt6 6.5 QUIET COMPONENTS Widgets Concurrent Svg OPTIONAL_COMPONENTS Multimedia
+                         PATHS "${_qt_kit}" NO_DEFAULT_PATH)
         endif()
     endif()
     if(Qt6_FOUND)

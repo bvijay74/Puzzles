@@ -88,6 +88,16 @@ void GameModel::startEditing() {
     update();
 }
 
+bool GameModel::loadForEditing(const Board& board) {
+    if (std::ranges::any_of(board, [](UShort n) { return n > NUM_BASE; })) {
+        return false;
+    }
+    startEditing();
+    values_ = board;
+    update();
+    return true;
+}
+
 std::optional<QString> GameModel::finishEditing() {
     if (!FindConflicts(values_).empty()) {
         return tr("The puzzle has clashing numbers (shown in red).");
