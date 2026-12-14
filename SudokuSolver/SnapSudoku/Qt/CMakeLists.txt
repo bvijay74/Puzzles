@@ -35,17 +35,20 @@ target_link_libraries(SnapSudokuQtCore PUBLIC
 # The app icon. icons/app-icon.png is the one source: it is the window icon on
 # Windows and Linux, and on macOS the build turns it into SnapSudoku.icns
 # (padded to Apple's icon grid) whenever it changes.
-set(SNAPSUDOKU_ICNS ${CMAKE_CURRENT_BINARY_DIR}/SnapSudoku.icns)
-add_custom_command(
-    OUTPUT ${SNAPSUDOKU_ICNS}
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/icons/make-icns.sh
-            ${CMAKE_CURRENT_SOURCE_DIR}/icons/app-icon.png ${SNAPSUDOKU_ICNS}
-    DEPENDS icons/app-icon.png icons/make-icns.sh
-    COMMENT "Making SnapSudoku.icns from icons/app-icon.png"
-    VERBATIM
-)
-set_source_files_properties(${SNAPSUDOKU_ICNS} PROPERTIES
-    MACOSX_PACKAGE_LOCATION "Resources" GENERATED TRUE)
+set(SNAPSUDOKU_ICNS "")
+if(APPLE)
+    set(SNAPSUDOKU_ICNS ${CMAKE_CURRENT_BINARY_DIR}/SnapSudoku.icns)
+    add_custom_command(
+        OUTPUT ${SNAPSUDOKU_ICNS}
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/icons/make-icns.sh
+                ${CMAKE_CURRENT_SOURCE_DIR}/icons/app-icon.png ${SNAPSUDOKU_ICNS}
+        DEPENDS icons/app-icon.png icons/make-icns.sh
+        COMMENT "Making SnapSudoku.icns from icons/app-icon.png"
+        VERBATIM
+    )
+    set_source_files_properties(${SNAPSUDOKU_ICNS} PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources" GENERATED TRUE)
+endif()
 
 qt_add_executable(SnapSudokuQt MACOSX_BUNDLE main.cpp ${SNAPSUDOKU_ICNS})
 

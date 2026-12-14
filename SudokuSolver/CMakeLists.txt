@@ -43,6 +43,11 @@ target_compile_features(SudokuAlgorithm PUBLIC cxx_std_23)
 if(NOT MSVC)
     target_compile_options(SudokuAlgorithm PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+if(MINGW)
+    # libstdc++ (GCC 14/15) keeps std::print's Windows console support in a
+    # separate library; without it every program using <print> fails to link.
+    target_link_libraries(SudokuAlgorithm PUBLIC stdc++exp)
+endif()
 
 # --- Console programs --------------------------------------------------------------
 add_executable(SudokuSolver SudokuSolver/SudokuSolver.cpp)
