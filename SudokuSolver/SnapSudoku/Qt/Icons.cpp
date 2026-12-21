@@ -65,7 +65,7 @@ namespace Icons {
         return icon;
     }
 
-    QCursor eraserCursor() {
+    QCursor eraserCursor(const QPalette& palette) {
         constexpr int size = 32;
         constexpr qreal dpr = 2.0;
         const QByteArray svg = LoadSvg(QStringLiteral("eraser"));
@@ -75,9 +75,11 @@ namespace Icons {
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
-        // White halo under a black eraser so it shows on any background
-        Render(painter, svg, Qt::white, QRectF(0, 0, size, size), "4");
-        Render(painter, svg, Qt::black, QRectF(0, 0, size, size), "1.75");
+        // The eraser in the scheme's text colour, over a halo of the opposite colour so it
+        // still shows over a highlighted or shaded cell
+        const bool dark = palette.color(QPalette::Window).lightness() < 128;
+        Render(painter, svg, dark ? Qt::black : Qt::white, QRectF(0, 0, size, size), "4");
+        Render(painter, svg, dark ? Qt::white : Qt::black, QRectF(0, 0, size, size), "1.75");
         painter.end();
 
         // Hot spot at the rubber tip (bottom-left of the eraser)

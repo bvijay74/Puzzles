@@ -2,5 +2,5 @@
   <!-- Pencil notes: pencil over an open box -->
   <path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
   <path d="M17.6 3.4a2 2 0 0 1 2.9 2.9L12 14.8l-3.8 1 1-3.8z"/>
-  <path d="M16 5l3 3"/>
+  <path d="M16 5.2l2.7 2.7"/>
 </svg>

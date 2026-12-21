@@ -2,6 +2,8 @@
 
 Status: **implemented for macOS** (the Qt version). Other platforms build a stub and hide Scan Puzzle. Differences from the text below: Scan Puzzle has its own **Scan** toolbar button rather than an entry in the New Puzzle menu, and the camera window's auto-capture is on by default.
 
+**The scanner has moved** to SudokuScanner in the ComputerVision repo (`SudokuScanner/iOS_macOS/`), Qt-free so that Swift apps can use it too: `PuzzleScanner.mm` became `SudokuScanner.mm` (with `GreyImage` in place of greyscale `QImage`s; readings unchanged), its samples moved to `Tests/SudokuScannerTests/Resources/scan-samples/`, and the Qt game keeps `PuzzleScanner.h` over a small adapter, `PuzzleScanner_apple.mm`. File names below are those of the first version.
+
 ## Goal
 
 Today, a puzzle from a newspaper, a puzzle book or a website has to be typed in with **Enter Your Own Puzzle**, or pasted as 81 characters. Instead, the player should be able to show the app a picture of the puzzle and have the givens read automatically. The picture can be a photo, a screenshot, an image file or a live camera frame. Add a menu option Puzzle > Scan and a Scan toolbar button. Scan puzzles from camera, image in the clipboard and from an image file. Provide these three options in the menu and in toolbar. Clipboard allows puzzle to be scanned from a screenshot. If the puzzle cannot be read from the image, then show an error message.

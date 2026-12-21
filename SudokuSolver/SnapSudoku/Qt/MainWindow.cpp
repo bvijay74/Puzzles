@@ -153,9 +153,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), model_(new GameMo
     // Puzzle generation runs on a worker thread so the window stays responsive
     connect(&generator_, &QFutureWatcher<GeneratedPuzzle>::finished, this, [this] {
         if (std::exchange(ignoreGenerated_, false)) {
-            return;   // the player has moved on to a puzzle of their own
+            // The player has moved on: to a puzzle of their own, or to another difficulty
+            if (const auto next = std::exchange(queuedDifficulty_, std::nullopt)) {
+                newGame(*next);
+            }
+            return;
         }
         const auto generated = generator_.result();
+        difficulty_ = generatingDifficulty_;
         assisted_ = false;
         model_->startGame(generated.puzzle, generated.solution);
         board_->setSelectedIndex(0);
@@ -259,6 +264,9 @@ void MainWindow::createActions() {
     startAction_ = new QAction(tr("Start"), this);
     startAction_->setToolTip(tr("Play the puzzle you entered"));
     connect(startAction_, &QAction::triggered, this, &MainWindow::startEnteredPuzzle);
+    cancelAction_ = new QAction(tr("Cancel"), this);
+    cancelAction_->setToolTip(tr("Go back to the game you were playing"));
+    connect(cancelAction_, &QAction::triggered, this, &MainWindow::cancelEditing);
 
     undoAction_->setToolTip(tr("Undo the last change (⌘Z)"));
     solveAction_->setToolTip(tr("Fill in the solution"));
@@ -271,6 +279,17 @@ void MainWindow::createScanActions() {
 #ifdef SUDOKU_HAVE_CAMERA
     sources << new QAction(tr("From Camera…"), this);
     connect(sources.back(), &QAction::triggered, this, &MainWindow::scanFromCamera);
+    cameraCapture_ = [](QWidget* parent) -> std::optional<QImage> {
+        CameraDialog dialog(parent);
+        if (dialog.exec() != QDialog::Accepted) {
+            return std::nullopt;
+        }
+        return dialog.capturedImage();
+    };
+    // Checking a camera scan: take the picture again (a misread, a blurred shot)
+    retakeAction_ = new QAction(tr("Retake"), this);
+    retakeAction_->setToolTip(tr("Take the picture again"));
+    connect(retakeAction_, &QAction::triggered, this, &MainWindow::scanFromCamera);
 #endif
     sources << new QAction(tr("From Clipboard"), this);
     connect(sources.back(), &QAction::triggered, this, &MainWindow::scanFromClipboard);
@@ -326,6 +345,10 @@ void MainWindow::createToolBar() {
     bar->addAction(undoAction_);
     bar->addAction(solveAction_);
     bar->addAction(startAction_);
+    if (retakeAction_) {
+        bar->addAction(retakeAction_);
+    }
+    bar->addAction(cancelAction_);
 
     auto* spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -354,6 +377,11 @@ void MainWindow::updateIcons() {
     eraseAction_->setIcon(Icons::icon(QStringLiteral("eraser"), pal));
     undoAction_->setIcon(Icons::icon(QStringLiteral("undo"), pal));
     solveAction_->setIcon(Icons::icon(QStringLiteral("solve"), pal));
+    startAction_->setIcon(Icons::icon(QStringLiteral("start"), pal));
+    cancelAction_->setIcon(Icons::icon(QStringLiteral("cancel"), pal));
+    if (retakeAction_) {
+        retakeAction_->setIcon(Icons::icon(QStringLiteral("redo"), pal));
+    }
     if (scanAction_) {
         scanAction_->setIcon(Icons::icon(QStringLiteral("scan"), pal));
     }
@@ -451,16 +479,24 @@ bool MainWindow::restoreState() {
 // --- Puzzle actions -------------------------------------------------------------
 
 void MainWindow::newGame(Difficulty difficulty) {
-    ignoreGenerated_ = false;   // a puzzle still being generated is wanted after all
-    if (generator_.isRunning()) {
-        return;
-    }
-    difficulty_ = difficulty;
+    scanWanted_ = false;   // a scan still being read is no longer wanted
+    beforeEditing_.reset();
     scannedPuzzle_ = false;
+    cameraScan_ = false;
     hideScanPicture();
     board_->setEraseMode(false);
     stopClock();
     statusLabel_->setText(tr("Generating a %1 puzzle…").arg(DifficultyName(difficulty).toLower()));
+
+    if (generator_.isRunning()) {
+        // One puzzle is generated at a time. The one under way is used if it has
+        // the difficulty asked for; otherwise it is dropped and this one follows it.
+        const bool same = difficulty == generatingDifficulty_;
+        ignoreGenerated_ = !same;
+        queuedDifficulty_ = same ? std::nullopt : std::optional(difficulty);
+        return;
+    }
+    generatingDifficulty_ = difficulty;
     const auto seed = QRandomGenerator::global()->generate();
     generator_.setFuture(QtConcurrent::run([difficulty, seed] { return Generate(difficulty, seed); }));
 }
@@ -470,8 +506,16 @@ void MainWindow::enterPuzzle() {
 }
 
 void MainWindow::beginEditing(const Board& board) {
-    ignoreGenerated_ = generator_.isRunning();
+    // Remember the game being left, for Cancel (but not an earlier puzzle being edited)
+    if (model_->mode() != GameModel::Mode::Editing) {
+        beforeEditing_ = GameBeforeEditing{model_->save(), difficulty_, elapsedMs(), clock_->isActive(),
+                                           assisted_, generator_.isRunning() && !ignoreGenerated_};
+    }
+    ignoreGenerated_ = generator_.isRunning();   // a puzzle under way is dropped...
+    queuedDifficulty_.reset();                   // ...and none follows it
+    scanWanted_ = false;                         // a scan still being read is no longer wanted
     scannedPuzzle_ = false;
+    cameraScan_ = false;
     hideScanPicture();
     stopClock();
     baseMs_ = 0;
@@ -489,7 +533,8 @@ bool MainWindow::startEnteredPuzzle() {
     if (model_->mode() != GameModel::Mode::Editing) {
         return true;
     }
-    if (auto error = model_->finishEditing()) {
+    const bool manySolutions = model_->hasManySolutions();
+    if (auto error = model_->finishEditing(scannedPuzzle_)) {
         QMessageBox box(QMessageBox::Warning, tr("Can't use this puzzle"), *error, QMessageBox::Ok, this);
         if (scannedPuzzle_) {
             bool outlined = false;
@@ -505,13 +550,50 @@ bool MainWindow::startEnteredPuzzle() {
         return false;
     }
     scannedPuzzle_ = false;
+    cameraScan_ = false;
+    beforeEditing_.reset();
     difficulty_.reset();
     assisted_ = false;
     startClock(0);
+    refreshUi();
     const bool logical = SolveLogically(model_->givens()).has_value();
-    statusBar()->showMessage(logical ? tr("Puzzle accepted: solvable with logic alone.")
-                                     : tr("Puzzle accepted: it needs techniques beyond the built-in solver."), 6000);
+    statusBar()->showMessage(manySolutions ? tr("Puzzle accepted: it has more than one solution, and any correct one counts.")
+                             : logical     ? tr("Puzzle accepted: solvable with logic alone.")
+                                           : tr("Puzzle accepted: it needs techniques beyond the built-in solver."), 6000);
     return true;
+}
+
+void MainWindow::cancelEditing() {
+    if (model_->mode() != GameModel::Mode::Editing || !beforeEditing_) {
+        return;
+    }
+    const GameBeforeEditing before = *std::exchange(beforeEditing_, std::nullopt);
+    scannedPuzzle_ = false;
+    cameraScan_ = false;
+    hideScanPicture();
+    board_->setUncertainCells({});
+    board_->setEraseMode(false);
+    difficulty_ = before.difficulty;
+    assisted_ = before.assisted;
+    model_->restore(before.game);
+    if (before.clockRunning) {
+        startClock(before.elapsedMs);
+    } else {
+        baseMs_ = before.elapsedMs;
+        updateClock();
+    }
+    if (before.generating) {
+        // A new puzzle was on its way: it is wanted again, or made again if it was dropped
+        if (generator_.isRunning()) {
+            ignoreGenerated_ = false;
+        } else {
+            newGame(generatingDifficulty_);
+            return;
+        }
+    }
+    board_->setSelectedIndex(0);
+    board_->setFocus();
+    refreshUi();
 }
 
 void MainWindow::copyPuzzle() {
@@ -521,14 +603,16 @@ void MainWindow::copyPuzzle() {
 }
 
 void MainWindow::pastePuzzle() {
-    // A picture on the clipboard (a screenshot) is scanned; text is read as 81 cells
-    if (PuzzleScanner::kAvailable) {
+    // Text that reads as 81 cells is used as it is. Otherwise a picture on the
+    // clipboard (a screenshot) is scanned. Text comes first because many apps
+    // (spreadsheets, word processors) copy a picture of the text along with it.
+    const auto board = ParseBoard(QApplication::clipboard()->text().toStdString());
+    if (!board && PuzzleScanner::kAvailable) {
         if (const QMimeData* mime = QApplication::clipboard()->mimeData(); mime && mime->hasImage()) {
             scanFromClipboard();
             return;
         }
     }
-    const auto board = ParseBoard(QApplication::clipboard()->text().toStdString());
     if (!board) {
         QMessageBox::information(this, tr("Paste Puzzle"),
             tr("The clipboard should hold 81 cells: digits, with 0, '.' or X for blanks."));
@@ -541,12 +625,12 @@ void MainWindow::pastePuzzle() {
 // --- Scanning -------------------------------------------------------------------
 
 void MainWindow::scanFromCamera() {
-#ifdef SUDOKU_HAVE_CAMERA
-    CameraDialog dialog(this);
-    if (dialog.exec() == QDialog::Accepted) {
-        scanImage(dialog.capturedImage());
+    if (!cameraCapture_) {
+        return;
     }
-#endif
+    if (const auto picture = cameraCapture_(this)) {
+        scanImage(*picture, true);
+    }
 }
 
 void MainWindow::scanFromClipboard() {
@@ -587,18 +671,24 @@ void MainWindow::scanFile(const QString& path) {
     scanImage(image);
 }
 
-void MainWindow::scanImage(const QImage& image) {
+void MainWindow::scanImage(const QImage& image, bool fromCamera) {
     if (scanner_.isRunning() || image.isNull()) {
         return;
     }
+    cameraScanPending_ = fromCamera;
     statusLabel_->setText(tr("Reading puzzle…"));
     QApplication::setOverrideCursor(Qt::BusyCursor);
+    scanWanted_ = true;   // until the player starts another puzzle while it is read
     scanner_.setFuture(QtConcurrent::run([image] { return PuzzleScanner::scanPuzzle(image); }));
     refreshUi();
 }
 
 void MainWindow::onScanFinished() {
     QApplication::restoreOverrideCursor();
+    if (!std::exchange(scanWanted_, false)) {
+        refreshUi();   // the player started another puzzle meanwhile: leave it alone
+        return;
+    }
     const auto result = scanner_.result();
     if (!result) {
         refreshUi();
@@ -613,6 +703,7 @@ void MainWindow::onScanFinished() {
     // Editing mode, so the player checks the numbers against the picture before pressing Start
     beginEditing(result->board);
     scannedPuzzle_ = true;
+    cameraScan_ = cameraScanPending_;
     std::vector<int> uncertain;
     for (int i = 0; i < NUM_GRID_CELLS; i++) {
         if (result->confidence[i] < PuzzleScanner::kUncertain) {
@@ -747,7 +838,26 @@ void MainWindow::refreshUi() {
     notesAction_->setEnabled(playing);
     eraseAction_->setEnabled(!model_->isSolved() && !board_->notesMode());   // no erasing while entering notes
     solveAction_->setEnabled(editing || playing);
+    // Checking a scanned puzzle: only Start and Cancel, so the next step is clear
+    const bool checkingScan = editing && scannedPuzzle_;
     startAction_->setVisible(editing);
+    // Start only once the puzzle can be played: no clashing numbers, and one solution.
+    // A scanned puzzle may have several (a flaw of the printed puzzle, not a misread).
+    const auto& problem = model_->puzzleProblem();
+    const bool scanWithManySolutions = editing && scannedPuzzle_ && model_->hasManySolutions();
+    startAction_->setEnabled(editing && (!problem || scanWithManySolutions));
+    startAction_->setToolTip(problem && !scanWithManySolutions ? *problem : tr("Play the puzzle you entered"));
+    cancelAction_->setVisible(editing && beforeEditing_.has_value());
+    for (QAction* action : {newPuzzleAction_, notesAction_, eraseAction_, undoAction_, solveAction_}) {
+        action->setVisible(!checkingScan);
+    }
+    if (scanAction_) {
+        scanAction_->setVisible(!checkingScan);
+    }
+    if (retakeAction_) {
+        retakeAction_->setVisible(checkingScan && cameraScan_);
+        retakeAction_->setEnabled(!scanner_.isRunning());
+    }
     if (scanAction_) {
         scanAction_->setEnabled(!scanner_.isRunning());
         scanMenu_->setEnabled(!scanner_.isRunning());
@@ -764,10 +874,17 @@ void MainWindow::refreshUi() {
 
     if (board_->eraseMode()) {
         statusLabel_->setText(tr("Erase mode: click numbers or notes to erase them. Press Erase again to stop."));
-    } else if (scanner_.isRunning()) {
+    } else if (scanWanted_) {   // a scan the player is waiting for
         statusLabel_->setText(tr("Reading puzzle…"));
+    } else if (scanWithManySolutions) {
+        statusLabel_->setText(tr("This puzzle has more than one solution. If a number was missed, add it; "
+                                 "otherwise press Start: any correct solution counts."));
+    } else if (editing && scannedPuzzle_ && problem) {
+        statusLabel_->setText(tr("%1 A number was probably misread: compare the board with the picture.").arg(*problem));
     } else if (editing && scannedPuzzle_) {
         statusLabel_->setText(tr("Check the numbers against the picture, fix any mistakes, then press Start."));
+    } else if (editing && problem && model_->hasEntries()) {
+        statusLabel_->setText(tr("%1 Start is available once the puzzle has exactly one solution.").arg(*problem));
     } else if (editing) {
         statusLabel_->setText(tr("Type the puzzle's numbers, then press Start (or Solve)."));
     } else if (model_->isSolved()) {

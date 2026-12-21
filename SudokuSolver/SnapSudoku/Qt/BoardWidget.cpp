@@ -106,6 +106,14 @@ void BoardWidget::setNotesMode(bool on) {
     }
 }
 
+void BoardWidget::changeEvent(QEvent* event) {
+    // Light/dark switch: redraw the eraser pointer in the new colours
+    if (event->type() == QEvent::PaletteChange && eraseMode_) {
+        setCursor(Icons::eraserCursor(palette()));
+    }
+    QWidget::changeEvent(event);
+}
+
 void BoardWidget::setEraseMode(bool on) {
     if (on && notesMode_) {
         return;   // no erasing (or eraser cursor) while entering notes
@@ -113,7 +121,7 @@ void BoardWidget::setEraseMode(bool on) {
     if (eraseMode_ != on) {
         eraseMode_ = on;
         if (on) {
-            setCursor(Icons::eraserCursor());
+            setCursor(Icons::eraserCursor(palette()));
         } else {
             unsetCursor();
         }

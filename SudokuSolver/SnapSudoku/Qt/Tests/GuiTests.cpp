@@ -17,6 +17,12 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCollator>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QDockWidget>
+#include <QFileInfo>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QPainter>
 #include <QSettings>
@@ -27,6 +33,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QMenu>
+#include <QMainWindow>
 #include <QMenuBar>
 #include <QLabel>
 #include <QPalette>
@@ -37,6 +44,10 @@
 #include "GameModel.h"
 #include "MainWindow.h"
 #include "PuzzleScanner.h"
+#ifdef SUDOKU_HAVE_CAMERA
+#include "CameraDialog.h"
+#include <QVideoFrame>
+#endif
 
 using namespace SudokuAlgorithm;
 
@@ -408,6 +419,39 @@ private slots:
         QCOMPARE(model.value(4), 2);                                  // normal click does not erase
     }
 
+    // The eraser pointer is dark on a light scheme and white on a dark one, and follows a switch
+    void eraserCursorFollowsScheme() {
+        GameModel model;
+        BoardWidget board(&model);
+        QPalette light;
+        light.setColor(QPalette::Window, Qt::white);
+        QPalette dark;
+        dark.setColor(QPalette::Window, QColor(0x20, 0x20, 0x20));
+        auto image = [&] { return board.cursor().pixmap().toImage().convertToFormat(QImage::Format_ARGB32); };
+
+        board.setPalette(light);
+        board.setEraseMode(true);
+        const QImage onLight = image();
+        board.setPalette(dark);                      // switched while erasing
+        const QImage onDark = image();
+        QCOMPARE(onDark.size(), onLight.size());
+
+        // The middle of the eraser's line: the darkest opaque pixel on the light scheme
+        QPoint ink;
+        int darkest = 256;
+        for (int y = 0; y < onLight.height(); y++) {
+            for (int x = 0; x < onLight.width(); x++) {
+                const QColor c = onLight.pixelColor(x, y);
+                if (c.alpha() == 255 && c.lightness() < darkest) {
+                    darkest = c.lightness();
+                    ink = QPoint(x, y);
+                }
+            }
+        }
+        QVERIFY(darkest < 40);                                   // dark eraser on light
+        QVERIFY(onDark.pixelColor(ink).lightness() > 215);       // white eraser on dark
+    }
+
     void notesModeBlocksErase() {
         GameModel model;
         start(model);
@@ -443,6 +487,106 @@ private slots:
         bad[0] = 10;
         QVERIFY(!model.loadForEditing(bad));        // refused, nothing changed
         QCOMPARE(model.mode(), GameModel::Mode::Playing);
+    }
+
+    void puzzleProblemFollowsEdits() {
+        GameModel model;
+        QVERIFY(model.loadForEditing(SamplePuzzle()));
+        QVERIFY(!model.puzzleProblem());                 // one solution: Start works
+
+        int given = 0;
+        while (SamplePuzzle()[given] == 0) {
+            given++;
+        }
+        int clash = 0;                                   // an empty cell in the given's row
+        while (model.value((given / 9) * 9 + clash) != 0) {
+            clash++;
+        }
+        model.setValue((given / 9) * 9 + clash, SamplePuzzle()[given]);
+        QVERIFY(model.puzzleProblem() && model.puzzleProblem()->contains("clashing"));
+        QVERIFY(model.eraseValue((given / 9) * 9 + clash));
+        QVERIFY(!model.puzzleProblem());
+
+        Board empty{};
+        QVERIFY(model.loadForEditing(empty));            // too few numbers
+        QVERIFY(model.puzzleProblem() && model.puzzleProblem()->contains("more than one"));
+
+        Board stuck{};                                   // r1c9 can only be 9, but column 9 has one
+        for (int i = 0; i < 8; i++) {
+            stuck[i] = UShort(i + 1);
+        }
+        stuck[17] = 9;
+        QVERIFY(model.loadForEditing(stuck));
+        QVERIFY(model.puzzleProblem() && model.puzzleProblem()->contains("no solution"));
+        QVERIFY(model.finishEditing());                  // refused
+        QCOMPARE(model.mode(), GameModel::Mode::Editing);
+    }
+
+    void startWaitsForAPlayableScan() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        scanSampleFromClipboard(window, model);
+        QAction* start = nullptr;
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            start = a->text() == QStringLiteral("Start") ? a : start;
+        }
+        QVERIFY(start && start->isEnabled());
+
+        int given = 0;                                   // a misread: one given erased
+        while (model->value(given) == 0) {
+            given++;
+        }
+        const int number = model->value(given);
+        QVERIFY(model->eraseValue(given));
+        QCOMPARE(start->isEnabled(), CountSolutions(model->values(), 2) == 1);
+        model->setValue(given, number % 9 + 1);          // read as the wrong number
+        QVERIFY(model->puzzleProblem());
+        QVERIFY(!start->isEnabled());
+        start->trigger();                                // does nothing while disabled
+        QCOMPARE(model->mode(), GameModel::Mode::Editing);
+
+        model->setValue(given, number);                  // fixed
+        QVERIFY(start->isEnabled());
+        start->trigger();
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);
+    }
+
+    void scannedPuzzleWithManySolutionsCanStart() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        QApplication::clipboard()->setImage(QImage(QStringLiteral(SUDOKU_SCAN_SAMPLES "/wikihow.jpg")));
+        menuAction(window, QStringLiteral("From Clipboard"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::overrideCursor(), 20000);
+        QTRY_COMPARE(model->mode(), GameModel::Mode::Editing);
+        QVERIFY(model->hasManySolutions());              // the printed puzzle's flaw, not a misread
+
+        QAction* start = nullptr;
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            start = a->text() == QStringLiteral("Start") ? a : start;
+        }
+        QVERIFY(start && start->isEnabled());
+        start->trigger();
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);
+
+        GameModel typed;                                 // a typed-in puzzle still needs one solution
+        QVERIFY(typed.loadForEditing(model->givens()));
+        QVERIFY(typed.finishEditing());
+        QVERIFY(!typed.finishEditing(true));             // unless several are allowed
+        QCOMPARE(typed.mode(), GameModel::Mode::Playing);
     }
 
     void uncertainCellsClearWhenEdited() {
@@ -494,16 +638,143 @@ private slots:
         if (!dir.isEmpty()) {
             tilted.save(dir + "/scan-tilted-input.png");
         }
-        for (const auto& [name, image] : {std::pair("flat", flat), std::pair("tilted", tilted)}) {
+        QImage dark = flat;   // light digits on a dark background, like a dark-mode screenshot
+        dark.invertPixels();
+        for (const auto& [name, image] : {std::pair("flat", flat), std::pair("tilted", tilted), std::pair("dark", dark)}) {
             const auto result = PuzzleScanner::scanPuzzle(image);
             QVERIFY2(result.has_value(), name);
+            if (!dir.isEmpty()) {   // saved first, to look at when the comparison fails
+                result->gridImage.save(dir + "/scan-" + name + "-grid.png");
+            }
             if (result->board != SamplePuzzle()) {
                 qWarning() << name << "read" << QString::fromStdString(FormatBoard(result->board));
             }
             QCOMPARE(result->board, SamplePuzzle());
             QCOMPARE(result->gridImage.size(), QSize(900, 900));
-            if (!dir.isEmpty()) {
-                result->gridImage.save(dir + "/scan-" + name + "-grid.png");
+        }
+    }
+
+    // Screenshots of real puzzles, each with the board it shows
+    void scanScreenshots_data() {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QString>("expected");
+        // SnapSudoku in light mode: thin font, light blue highlights, a little margin
+        QTest::newRow("app-light") << "app-light.png"
+            << "9..5.8..7.8.3.29.5.54....8..7.68..321....4..85..219.6....9.6..1726..1.4...147..56";
+        // A camera photo of a printed puzzle, as the scanner straightened it: grey, curved
+        // lines, a dark shadow over the top-left blocks, a heavier font in some cells
+        QTest::newRow("camera-shaded") << "camera-shaded.png"
+            << ".6......4..2.31.5......23.8.2.7.......94.87.......5.1.2.83......5.87.2..4......9.";
+        // The same newspaper puzzle from a later camera capture: bright, the paper bent so
+        // the rows sag and the columns bow, shaded and white blocks
+        QTest::newRow("newspaper-curved") << "newspaper-curved.png"
+            << ".6......4..2.31.5......23.8.2.7.......94.87.......5.1.2.83......5.87.2..4......9.";
+        // Another newspaper capture: the grid tilted in a picture that also holds the
+        // "Level: Medium" heading above it, shaded and white blocks
+        QTest::newRow("newspaper-tilted") << "newspaper-tilted.png"
+            << "........9..4.6..7....7.4512.....1.96.7.....2.19.8.....5869.7....2..4.7..3........";
+        // A webcam frame (cropped): red digits on teal blocks, small, dim and soft
+        QTest::newRow("camera-teal") << "camera-teal.png"
+            << ".6......4..2.31.5......23.8.2.7.......94.87.......5.1.2.83......5.87.2..4......9.";
+        // A small (320 px) image: bold digits, tan and cream blocks in a checkerboard
+        QTest::newRow("tan-blocks") << "tan-blocks.png"
+            << "168...9.2...3.1....3.62......9...1.6..1...37..435....9...8.26.....9.5.232.6.3.7..";
+        // The example puzzle from Wikipedia's Sudoku article: thin grid lines, a plain font
+        QTest::newRow("wikipedia") << "wikipedia.png"
+            << "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79";
+        // A stock picture: the grid on a torn scrap of grey paper, with white all around
+        QTest::newRow("torn-paper") << "torn-paper.png"
+            << "..5..763.6.9.4....2...18.951.4.......28...91.......7.876.83...9....9.3.6.437..8..";
+        // wikiHow's illustration: green and tan blocks on crumpled paper, a pen at the
+        // edge. The puzzle itself has two solutions.
+        QTest::newRow("wikihow") << "wikihow.jpg"
+            << ".3..7.5...21....6954....1.....9.....8942637.5.....7.....3....2117...648...9.3..5.";
+    }
+
+    void scanScreenshots() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QFETCH(QString, file);
+        QFETCH(QString, expected);
+        const QImage image(QStringLiteral(SUDOKU_SCAN_SAMPLES "/") + file);
+        QVERIFY2(!image.isNull(), qPrintable(file));
+        const auto board = ParseBoard(expected.toStdString());
+        QVERIFY(board && FindConflicts(*board).empty());
+
+        const auto result = PuzzleScanner::scanPuzzle(image);
+        QVERIFY(result.has_value());
+        const QString dir = qEnvironmentVariable("SUDOKU_SCREENSHOTS");
+        if (!dir.isEmpty()) {
+            result->gridImage.save(dir + "/scan-" + QFileInfo(file).completeBaseName() + "-grid.png");
+        }
+        QCOMPARE(QString::fromStdString(FormatBoard(result->board)), QString::fromStdString(FormatBoard(*board)));
+        for (int i = 0; i < NUM_GRID_CELLS; i++) {   // nothing left for the player to check
+            QVERIFY2(result->confidence[i] >= PuzzleScanner::kUncertain, qPrintable(QString::number(i)));
+        }
+    }
+
+    // A sandbox, not a check: SUDOKU_SCAN_DIR=<dir> reads every picture there (the
+    // camera window's SNAPSUDOKU_CAPTURE_DIR captures, say) and prints what was read,
+    // with SUDOKU_EXPECTED=<81 chars> to count the cells read wrong
+    void scanFolder() {
+        const QString dir = qEnvironmentVariable("SUDOKU_SCAN_DIR");
+        if (dir.isEmpty() || !PuzzleScanner::kAvailable) {
+            QSKIP("Set SUDOKU_SCAN_DIR to a folder of pictures");
+        }
+        const auto expected = ParseBoard(qEnvironmentVariable("SUDOKU_EXPECTED").toStdString());
+        QDir folder(dir);
+        QStringList names = folder.entryList({"*.png", "*.jpg", "*.jpeg", "*.heic"}, QDir::Files);
+        names.removeIf([](const QString& name) { return name.contains("-grid") || name.contains("-replay"); });
+        QCollator numbers;
+        numbers.setNumericMode(true);   // capture-2 before capture-10
+        std::sort(names.begin(), names.end(), [&](const QString& a, const QString& b) { return numbers.compare(a, b) < 0; });
+        for (const QString& name : names) {
+            const QImage image(folder.filePath(name));
+            QElapsedTimer timer;
+            timer.start();
+            const auto result = PuzzleScanner::scanPuzzle(image);
+            QString line = QStringLiteral("%1 %2x%3 %4ms ").arg(name).arg(image.width()).arg(image.height()).arg(timer.elapsed());
+            if (!result) {
+                qInfo().noquote() << line + "no puzzle";
+                continue;
+            }
+            result->gridImage.save(folder.filePath(QFileInfo(name).completeBaseName() + "-replay.png"));
+            const QString read = QString::fromStdString(FormatBoard(result->board));
+            int wrong = 0, unsure = 0, silent = 0;   // silent: wrong, yet not marked unsure
+            for (int i = 0; i < NUM_GRID_CELLS; i++) {
+                const bool bad = expected && (*expected)[i] != result->board[i];
+                wrong += bad;
+                unsure += result->confidence[i] < PuzzleScanner::kUncertain;
+                silent += bad && result->confidence[i] >= PuzzleScanner::kUncertain;
+            }
+            QString mask;   // u: marked unsure
+            for (int i = 0; i < NUM_GRID_CELLS; i++) {
+                mask += result->confidence[i] < PuzzleScanner::kUncertain ? u'u' : u'.';
+            }
+#ifdef SUDOKU_HAVE_CAMERA
+            line += CheckReading(*result).allSure ? "ACCEPT " : "retry ";   // what auto-capture would do
+#endif
+            qInfo().noquote() << line + read + " " + mask + QStringLiteral(" unsure %1").arg(unsure) +
+                                 (expected ? QStringLiteral(" wrong %1 silent %2").arg(wrong).arg(silent) : QString());
+        }
+    }
+
+    // A softer webcam frame of the same puzzle, where the faster reading passes take a
+    // thin 7 and a blotted 2 for 1s: whatever is read wrong is marked unsure, never sure
+    void scanMarksMisreadsUnsure() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        const QImage image(QStringLiteral(SUDOKU_SCAN_SAMPLES "/camera-teal-misread.png"));
+        QVERIFY(!image.isNull());
+        const auto expected = *ParseBoard(
+            ".6......4..2.31.5......23.8.2.7.......94.87.......5.1.2.83......5.87.2..4......9.");
+        const auto result = PuzzleScanner::scanPuzzle(image);
+        QVERIFY(result.has_value());
+        for (int i = 0; i < NUM_GRID_CELLS; i++) {
+            if (result->board[i] != 0 && result->board[i] != expected[i]) {
+                QVERIFY2(result->confidence[i] < PuzzleScanner::kUncertain, qPrintable(QString::number(i)));
             }
         }
     }
@@ -544,6 +815,260 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!shown.isEmpty(), 20000);
         QVERIFY(shown.contains(QStringLiteral("No puzzle found")));
         QCOMPARE(model->mode(), GameModel::Mode::Playing);   // the game was left alone
+    }
+
+    static QAction* menuAction(QWidget& window, const QString& text) {
+        for (auto* menu : window.findChildren<QMenu*>()) {
+            for (auto* a : menu->actions()) {
+                if (a->text() == text) {
+                    return a;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    void pastePrefersPuzzleTextOverPicture() {
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+
+        // Like a spreadsheet: the puzzle as text plus a picture of something else
+        auto* mime = new QMimeData;
+        mime->setText(QString::fromStdString(FormatBoard(SamplePuzzle())));
+        QImage picture(200, 200, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(Qt::white);
+        mime->setImageData(picture);
+        QApplication::clipboard()->setMimeData(mime);
+
+        QAction* paste = menuAction(window, QStringLiteral("Paste Puzzle"));
+        QVERIFY(paste);
+        paste->trigger();
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);   // read as text, not scanned
+        QCOMPARE(model->givens(), SamplePuzzle());
+        QVERIFY(!QApplication::overrideCursor());            // no scan was started
+    }
+
+    void scanIgnoredOnceThePlayerMovesOn() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+
+        QApplication::clipboard()->setImage(renderedSample());
+        QAction* fromClipboard = menuAction(window, QStringLiteral("From Clipboard"));
+        QVERIFY(fromClipboard);
+        fromClipboard->trigger();
+        QVERIFY(QApplication::overrideCursor());             // reading...
+        menuAction(window, QStringLiteral("Enter Your Own Puzzle"))->trigger();   // ...and the player moves on
+
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::overrideCursor(), 20000);
+        QApplication::processEvents();
+        QCOMPARE(model->mode(), GameModel::Mode::Editing);
+        QCOMPARE(model->values(), Board{});                  // still their own empty puzzle
+        auto* dock = window.findChild<QDockWidget*>();
+        QVERIFY(dock && !dock->isVisible());                 // no scanned picture
+    }
+
+    static QStringList visibleTools(QMainWindow& window) {
+        QStringList tools;
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            if (a->isVisible() && !a->text().isEmpty()) {
+                tools << a->text();
+            }
+        }
+        return tools;
+    }
+
+    // Scan Puzzle › From Clipboard with the rendered sample; waits until it is read
+    void scanSampleFromClipboard(QMainWindow& window, GameModel* model) {
+        QApplication::clipboard()->setImage(renderedSample());
+        menuAction(window, QStringLiteral("From Clipboard"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::overrideCursor(), 20000);
+        QTRY_COMPARE(model->mode(), GameModel::Mode::Editing);
+    }
+
+    void scannedPuzzleCancelRestoresTheGame() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        const QStringList playTools = visibleTools(window);
+        QVERIFY(!playTools.contains("Start") && !playTools.contains("Cancel"));
+
+        int empty = 0;   // a move, so there is something to undo
+        while (model->value(empty) != 0) {
+            empty++;
+        }
+        model->setValue(empty, (*model->solution())[empty]);
+        const Board givens = model->givens(), values = model->values();
+
+        scanSampleFromClipboard(window, model);
+        QCOMPARE(model->values(), SamplePuzzle());
+        QCOMPARE(visibleTools(window), (QStringList{"Start", "Cancel"}));   // nothing else to press
+        shoot(window, "scan-checking");
+
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            if (a->text() == QStringLiteral("Cancel")) {
+                a->trigger();
+            }
+        }
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);   // the game as it was
+        QCOMPARE(model->givens(), givens);
+        QCOMPARE(model->values(), values);
+        QVERIFY(model->canUndo());
+        QCOMPARE(visibleTools(window), playTools);
+        auto* dock = window.findChild<QDockWidget*>();
+        QVERIFY(dock && !dock->isVisible());
+    }
+
+    // The camera window's reading square: green digits when sure, orange when unsure,
+    // red for ink read as nothing or a clash; the tick only when all are sure
+    void cameraReadingColours() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+#ifndef SUDOKU_HAVE_CAMERA
+        QSKIP("Built without Qt Multimedia: no camera");
+#else
+        const QImage photo(QStringLiteral(SUDOKU_SCAN_SAMPLES "/newspaper-tilted.png"));
+        const auto result = PuzzleScanner::scanPuzzle(photo);
+        QVERIFY(result.has_value());
+        const ReadingCheck sure = CheckReading(*result);
+        QVERIFY(sure.allSure);
+        QCOMPARE(sure.cells[8], ReadingLevel::Sure);    // the 9 at the top right
+        QCOMPARE(sure.cells[0], ReadingLevel::Empty);
+
+        auto unsure = *result;
+        unsure.confidence[8] = PuzzleScanner::kUncertain / 2;
+        QCOMPARE(CheckReading(unsure).cells[8], ReadingLevel::Unsure);
+        QVERIFY(!CheckReading(unsure).allSure);
+
+        auto clash = *result;
+        clash.board[0] = 9;   // a second 9 in the top row
+        clash.confidence[0] = 1.0f;
+        QCOMPARE(CheckReading(clash).cells[0], ReadingLevel::Wrong);
+        QCOMPARE(CheckReading(clash).cells[8], ReadingLevel::Wrong);
+        QVERIFY(!CheckReading(clash).allSure);
+
+        auto unread = *result;
+        unread.confidence[0] = 0.0f;   // ink in an empty cell, no digit read
+        QCOMPARE(CheckReading(unread).cells[0], ReadingLevel::Wrong);
+        QVERIFY(!CheckReading(unread).allSure);
+
+        // How it looks: the photo in the preview, the reading beside the guide frame
+        CameraView view;
+        view.resize(900, 520);
+        QImage frame(1280, 720, QImage::Format_ARGB32_Premultiplied);
+        frame.fill(QColor(90, 90, 90));
+        {
+            QPainter painter(&frame);
+            painter.drawImage(QRect(370, 90, 540, 540), photo);
+        }
+        view.setFrame(QVideoFrame(frame));
+        view.showReadingResult(unsure);
+        shoot(view, "camera-reading-unsure");
+        view.showReadingResult(*result);
+        view.setTick(true);
+        shoot(view, "camera-reading-sure");
+#endif
+    }
+
+    // A camera scan also offers Retake, which opens the camera again; Cancel still
+    // goes back to the game before the first picture
+    void cameraScanCanBeRetaken() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+#ifndef SUDOKU_HAVE_CAMERA
+        QSKIP("Built without Qt Multimedia: no camera");
+#else
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        const Board givens = model->givens();
+
+        // The camera stand-in: the rendered sample first, then a newspaper photo
+        int pictures = 0;
+        window.setCameraCapture([&](QWidget*) -> std::optional<QImage> {
+            return ++pictures == 1 ? renderedSample()
+                                   : QImage(QStringLiteral(SUDOKU_SCAN_SAMPLES "/newspaper-tilted.png"));
+        });
+        menuAction(window, QStringLiteral("From Camera…"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::overrideCursor(), 20000);
+        QTRY_COMPARE(model->mode(), GameModel::Mode::Editing);
+        QCOMPARE(model->values(), SamplePuzzle());
+        QCOMPARE(visibleTools(window), (QStringList{"Start", "Retake", "Cancel"}));
+        shoot(window, "scan-camera-checking");
+
+        QAction* retake = nullptr;
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            if (a->text() == QStringLiteral("Retake")) {
+                retake = a;
+            }
+        }
+        QVERIFY(retake);
+        retake->trigger();
+        QCOMPARE(pictures, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::overrideCursor(), 20000);
+        QTRY_COMPARE(QString::fromStdString(FormatBoard(model->values())),
+                     QString::fromStdString(FormatBoard(*ParseBoard(
+                         "........9..4.6..7....7.4512.....1.96.7.....2.19.8.....5869.7....2..4.7..3........"))));
+        QCOMPARE(visibleTools(window), (QStringList{"Start", "Retake", "Cancel"}));
+
+        // Cancelling the camera keeps the puzzle being checked
+        window.setCameraCapture([](QWidget*) -> std::optional<QImage> { return std::nullopt; });
+        retake->trigger();
+        QCOMPARE(model->mode(), GameModel::Mode::Editing);
+
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            if (a->text() == QStringLiteral("Cancel")) {
+                a->trigger();
+            }
+        }
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);
+        QCOMPARE(model->givens(), givens);
+        QVERIFY(!visibleTools(window).contains("Retake"));
+#endif
+    }
+
+    void scannedPuzzleStartShowsTheGameTools() {
+        if (!PuzzleScanner::kAvailable) {
+            QSKIP("Scanning needs Apple Vision (macOS only)");
+        }
+        QSettings().clear();
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* model = window.findChild<GameModel*>();
+        QTRY_VERIFY_WITH_TIMEOUT(model->solution().has_value(), 10000);
+        const QStringList playTools = visibleTools(window);
+
+        scanSampleFromClipboard(window, model);
+        for (auto* a : window.findChild<QToolBar*>()->actions()) {
+            if (a->text() == QStringLiteral("Start")) {
+                a->trigger();
+            }
+        }
+        QCOMPARE(model->mode(), GameModel::Mode::Playing);
+        QCOMPARE(model->givens(), SamplePuzzle());
+        QCOMPARE(visibleTools(window), playTools);   // Start and Cancel gone, the rest back
     }
 
     void toolbarButtonsKeepTheirPlaceWhenToggled() {

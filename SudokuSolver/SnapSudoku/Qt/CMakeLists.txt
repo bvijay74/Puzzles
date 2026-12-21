@@ -14,14 +14,24 @@ qt_add_library(SnapSudokuQtCore STATIC
     PuzzleScanner.h
 )
 
-# Scan Puzzle: OCR with Apple Vision on macOS. Other platforms build a stub that
-# finds nothing, and the app hides the Scan Puzzle menu and toolbar button.
-if(APPLE)
-    target_sources(SnapSudokuQtCore PRIVATE PuzzleScanner.mm)
-    set_source_files_properties(PuzzleScanner.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+# Scan Puzzle: OCR with Apple Vision on macOS, from the SudokuScanner library in the
+# ComputerVision repository: the External/ComputerVision submodule, or a clone next to
+# this repository (~/…/Projects/ComputerVision beside ~/…/Projects/Puzzles). Without
+# it, or on other platforms, a stub finds nothing and the app hides Scan Puzzle.
+set(_scanner_submodule "${CMAKE_SOURCE_DIR}/External/ComputerVision/SudokuScanner/iOS_macOS")
+set(_scanner_sibling "${CMAKE_SOURCE_DIR}/../../ComputerVision/SudokuScanner/iOS_macOS")
+if(EXISTS "${_scanner_submodule}/CMakeLists.txt")
+    set(_scanner_default "${_scanner_submodule}")
+else()
+    set(_scanner_default "${_scanner_sibling}")
+endif()
+set(SUDOKU_SCANNER_DIR "${_scanner_default}" CACHE PATH "SudokuScanner/iOS_macOS folder of the ComputerVision repository")
+
+if(APPLE AND EXISTS "${SUDOKU_SCANNER_DIR}/CMakeLists.txt")
+    add_subdirectory("${SUDOKU_SCANNER_DIR}" "${CMAKE_BINARY_DIR}/SudokuScanner")
+    target_sources(SnapSudokuQtCore PRIVATE PuzzleScanner_apple.mm)
+    target_link_libraries(SnapSudokuQtCore PRIVATE SudokuScanner::Core)
     target_compile_definitions(SnapSudokuQtCore PUBLIC SUDOKU_HAVE_SCANNER)
-    target_link_libraries(SnapSudokuQtCore PUBLIC
-        "-framework Vision" "-framework CoreImage" "-framework CoreGraphics" "-framework Foundation")
     # The camera window needs Qt Multimedia; without it, From Camera… is left out
     if(TARGET Qt6::Multimedia)
         target_sources(SnapSudokuQtCore PRIVATE CameraDialog.cpp CameraDialog.h)
@@ -29,6 +39,10 @@ if(APPLE)
         target_link_libraries(SnapSudokuQtCore PUBLIC Qt6::Multimedia)
     endif()
 else()
+    if(APPLE)
+        message(STATUS "SudokuScanner not found at ${SUDOKU_SCANNER_DIR}: Scan Puzzle left out "
+                       "(git submodule update --init, or set SUDOKU_SCANNER_DIR)")
+    endif()
     target_sources(SnapSudokuQtCore PRIVATE PuzzleScanner_stub.cpp)
 endif()
 
@@ -41,6 +55,9 @@ qt_add_resources(SnapSudokuQtCore "icons"
         icons/solve.svg
         icons/undo.svg
         icons/scan.svg
+        icons/start.svg
+        icons/cancel.svg
+        icons/redo.svg
         icons/app-icon.png
 )
 
@@ -92,6 +109,9 @@ if(SUDOKU_BUILD_TESTS)
     if(Qt6Test_FOUND)
         qt_add_executable(GuiTests Tests/GuiTests.cpp)
         target_link_libraries(GuiTests PRIVATE SnapSudokuQtCore Qt6::Test)
+        # Pictures of real puzzles for the scanner tests (kept with the scanner)
+        target_compile_definitions(GuiTests PRIVATE
+            SUDOKU_SCAN_SAMPLES="${SUDOKU_SCANNER_DIR}/Tests/SudokuScannerTests/Resources/scan-samples")
         add_test(NAME GuiTests COMMAND GuiTests)
         set_tests_properties(GuiTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()

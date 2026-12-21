@@ -98,14 +98,27 @@ bool GameModel::loadForEditing(const Board& board) {
     return true;
 }
 
-std::optional<QString> GameModel::finishEditing() {
-    if (!FindConflicts(values_).empty()) {
-        return tr("The puzzle has clashing numbers (shown in red).");
+GameModel::SavedGame GameModel::save() const {
+    return {mode_, givens_, values_, notes_, solution_, history_};
+}
+
+void GameModel::restore(const SavedGame& game) {
+    mode_ = game.mode;
+    givens_ = game.givens;
+    values_ = game.values;
+    notes_ = game.notes;
+    solution_ = game.solution;
+    history_ = game.history;
+    wasSolved_ = isSolved();   // a game that was already solved doesn't announce it again
+    update();
+}
+
+std::optional<QString> GameModel::finishEditing(bool allowManySolutions) {
+    if (mode_ != Mode::Editing) {
+        return std::nullopt;
     }
-    switch (CountSolutions(values_, 2)) {
-        case 0: return tr("This puzzle has no solution.");
-        case 1: break;
-        default: return tr("This puzzle has more than one solution. Add more numbers.");
+    if (puzzleProblem_ && !(allowManySolutions && manySolutions_)) {
+        return puzzleProblem_;
     }
     auto solution = SolveByBacktracking(values_);
     startGame(values_, *solution);
@@ -309,8 +322,25 @@ bool GameModel::solve(bool* logical, std::vector<int>* revealOrder) {
 
 void GameModel::update() {
     conflicts_ = {};
-    for (auto i : FindConflicts(values_)) {
+    const auto clashes = FindConflicts(values_);
+    for (auto i : clashes) {
         conflicts_[i] = true;
+    }
+    puzzleProblem_.reset();
+    manySolutions_ = false;
+    if (mode_ == Mode::Editing) {
+        if (!clashes.empty()) {
+            puzzleProblem_ = tr("The puzzle has clashing numbers (shown in red).");
+        } else {
+            switch (CountSolutions(values_, 2)) {
+                case 0: puzzleProblem_ = tr("This puzzle has no solution."); break;
+                case 1: break;
+                default:
+                    puzzleProblem_ = tr("This puzzle has more than one solution. Add more numbers.");
+                    manySolutions_ = true;
+                    break;
+            }
+        }
     }
     emit changed();
     bool nowSolved = isSolved();

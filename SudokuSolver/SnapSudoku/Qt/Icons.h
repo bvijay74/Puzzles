@@ -29,6 +29,6 @@ namespace Icons {
     // Checked (On) toggle buttons show the icon in the accent colour.
     QIcon icon(const QString& name, const QPalette& palette);
 
-    // Eraser pointer used while the Erase tool is active
-    QCursor eraserCursor();
+    // Eraser pointer used while the Erase tool is active: dark on a light scheme, white on a dark one
+    QCursor eraserCursor(const QPalette& palette);
 }

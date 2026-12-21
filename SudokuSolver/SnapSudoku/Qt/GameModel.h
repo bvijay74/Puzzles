@@ -44,7 +44,20 @@ public:
     // No undo steps are added. False (and nothing changes) if a value is not 0-9.
     bool loadForEditing(const SudokuAlgorithm::Board& board);
     // Validate the typed-in puzzle and start playing it; returns an error message on failure
-    std::optional<QString> finishEditing();
+    // A scanned puzzle may be allowed several solutions (the printed puzzle's own flaw,
+    // not a misread): any rule-valid filled grid counts as solved.
+    std::optional<QString> finishEditing(bool allowManySolutions = false);
+    // While editing: why the puzzle can't be played yet (clashing numbers, no solution,
+    // more than one), or nothing when Start would work. Kept up to date on every change.
+    const std::optional<QString>& puzzleProblem() const { return puzzleProblem_; }
+    // True when the only problem is that the puzzle has more than one solution
+    bool hasManySolutions() const { return manySolutions_; }
+
+    // The whole game, undo history included: taken before editing a scanned or
+    // entered puzzle, and put back if the player cancels it
+    struct SavedGame;
+    SavedGame save() const;
+    void restore(const SavedGame& game);
 
     Mode mode() const { return mode_; }
     bool isGiven(int index) const { return givens_[index] != 0; }
@@ -94,6 +107,18 @@ private:
         SudokuAlgorithm::Board notes;
     };
 
+public:
+    struct SavedGame {
+        Mode mode = Mode::Playing;
+        SudokuAlgorithm::Board givens{};
+        SudokuAlgorithm::Board values{};
+        SudokuAlgorithm::Board notes{};
+        std::optional<SudokuAlgorithm::Board> solution;
+        std::vector<Snapshot> history;
+    };
+
+private:
+
     void pushHistory();
     void update();                  // recompute conflicts, emit signals
     bool peerHasValue(int index, int number) const;
@@ -104,6 +129,8 @@ private:
     SudokuAlgorithm::Board notes_{};       // bit n set => pencil note n
     std::optional<SudokuAlgorithm::Board> solution_;
     std::array<bool, NUM_GRID_CELLS> conflicts_{};
+    std::optional<QString> puzzleProblem_;
+    bool manySolutions_ = false;
     std::vector<Snapshot> history_;
     bool wasSolved_ = false;
 };

@@ -1,0 +1,3 @@
+[submodule "SudokuSolver/External/ComputerVision"]
+	path = SudokuSolver/External/ComputerVision
+	url = https://github.com/bvijay74/ComputerVision.git
